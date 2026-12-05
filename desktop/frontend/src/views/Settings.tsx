@@ -400,7 +400,7 @@ function Continuity() {
           <span className="text-[12px] text-subtle">tmux not installed</span>
         )}
       </Row>
-      <Row label="Open Lungo when I log in" hint="Every tab comes back attached to its session.">
+      <Row label="Open Lungo when I log in" hint="After a restart every tab comes back attached to its session, and synced folders, the clipboard and lungo-control pick up again. On by itself once you have a machine or a synced folder.">
         <Toggle
           checked={login}
           onChange={(on) => {

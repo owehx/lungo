@@ -102,7 +102,7 @@ func TestCloseForgetsWindow(t *testing.T) {
 	w := newWindow()
 	w.start()
 	defer w.close()
-	w.setSessions([]string{"demo/shell-1234"})
+	w.setSessions([]string{"demo/shell-1234"}, nil)
 	w.closing.Store(true)
 
 	w.leaving() // the last window
@@ -150,7 +150,7 @@ func TestKeepAllWindowsShells(t *testing.T) {
 	w.start()
 	defer w.close()
 	updateSaved(func(s *savedWindows) { s.IDs = append(s.IDs, "wbbbbbb") })
-	(&window{id: "wbbbbbb"}).setSessions([]string{"@local/shell-aaaa", "demo/claude-x"})
+	(&window{id: "wbbbbbb"}).setSessions([]string{"@local/shell-aaaa", "demo/claude-x"}, nil)
 	keep := w.keepAll(map[string][]string{"demo": {"shell-bbbb"}})
 	if !slices.Contains(keep["@local"], "shell-aaaa") || !slices.Contains(keep["demo"], "shell-bbbb") {
 		t.Fatalf("keep = %v", keep)

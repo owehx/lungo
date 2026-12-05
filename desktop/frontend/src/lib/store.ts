@@ -23,11 +23,12 @@ import {
   type UpdateInfo,
   type GitInfo,
   type Port,
+  type Elsewhere,
 } from "./api";
 import { baseName, isNativeWebview, tildePath } from "./util";
 import { installThemes, themeById, type AppTheme } from "./themes";
 
-export type View = "home" | "sessions" | "machines" | "sync" | "keys" | "folders" | "accounts" | "settings"; // "keys" shows Accounts, where the keys are
+export type View = "home" | "sessions" | "machines" | "sync" | "keys" | "folders" | "accounts" | "settings" | "browser"; // "keys" shows Accounts, where the keys are
 
 /** The machine name that sessions on this computer carry. */
 export const LOCAL = "@local";
@@ -1130,21 +1131,29 @@ export function updateTab(key: string, patch: Partial<Tab>) {
   setState((s) => ({ tabs: s.tabs.map((t) => (t.key === key ? { ...t, ...patch } : t)) }));
 }
 
-/** Closes one pane; its group closes with its last pane. Sessions keep running in tmux. */
-export function closeTab(key: string) {
+/**
+ * Closes one pane; its group closes with its last pane. Sessions keep running in tmux.
+ * noted: an agent still running in it was put away on purpose (not for a session that ended).
+ * keep: its session stays even when it is an idle shell (an agent closed the pane, lib/agentpanes).
+ */
+export function closeTab(key: string, noted = true, keep = false) {
   const t = state.tabs.find((x) => x.key === key);
   // A shell pane's session goes with it, and so does a Claude session's once Claude has
   // left it (the backend checks that only an idle shell is in it; anything running stays).
   const m = t && tabMachine(t);
-  if (t && m && t.session && (t.kind === "shell" || t.session.startsWith(SHELL_PREFIX) || (t.session.startsWith("claude") && !liveClaude(t) && !!t.running)))
+  if (t && m && t.session && !keep && (t.kind === "shell" || t.session.startsWith(SHELL_PREFIX) || (t.session.startsWith("claude") && !liveClaude(t) && !!t.running)))
     api.closeShell(m, t.session).catch(() => {});
+  // An agent on a machine goes on without its pane: put away on purpose, it is not opened
+  // again by itself (see adoptUnshown).
+  const s = noted && t && m && m !== LOCAL ? sessionFor(t, state.sessions.sessions) : undefined;
+  if (s && (s.claude || s.agent)) api.sessionsClosed([{ machine: s.machine, session: s.name, created: s.created }]).catch(() => {});
   // A joined pane leaves the share (its forwarded ports close), unless another pane is in it.
   if (t?.kind === "joined" && t.join?.id && !state.tabs.some((x) => x.key !== key && x.join?.id === t.join?.id)) call("LeaveShare", t.join.id).catch(() => {});
   releaseTab(key);
 }
 
 /** Takes a pane away, leaving its session as it is (closing it, or moving it to another window). */
-function releaseTab(key: string) {
+export function releaseTab(key: string) {
   const t = state.tabs.find((x) => x.key === key);
   if (t?.termId) api.closeTerminal(t.termId).catch(() => {});
   setState((s) => {
@@ -1255,6 +1264,94 @@ export function dropTab(key: string, why?: string) {
   const fresh = !t.retry && Date.now() - (attachedAt.get(key) ?? 0) > 8000;
   const n = fresh ? 1 : (t.retry?.n ?? 1) + 1;
   updateTab(key, { termId: undefined, url: undefined, exited: false, error: undefined, spawn: respawn(t), retry: { n, at: Date.now() + RETRY[Math.min(n, RETRY.length) - 1], why: why || t.retry?.why } });
+  followElsewhere(key); // a conversation this Mac won't resume: shown where it is
+}
+
+// ---------- conversations that went on somewhere else ----------
+//
+// A pane on this computer whose session is gone (the Mac restarted) makes it again, resuming
+// its conversation. The app won't when the conversation is running on a machine (or in another
+// pane here), or went on there after it stopped here (engine/elsewhere.go): it would run in two
+// places. Such a pane shows the conversation where it is instead, in the same place. One there
+// is nothing to show for yet (its folder is synced with a machine that isn't answering) keeps
+// trying, saying why, and is resumed here once the machine says it isn't there.
+const placing = new Set<string>();
+let movedOn: { names: string[]; places: Set<string>; timer: number } | undefined;
+
+/** Asks where a local Claude pane's conversation is when the pane can't, or may not, resume it here. */
+function followElsewhere(key: string) {
+  const t = state.tabs.find((x) => x.key === key);
+  const resume = t?.spawn?.resume;
+  if (!t || t.kind !== "local" || !t.session || t.termId || !t.spawn?.claude || !resume || placing.has(key)) return;
+  placing.add(key);
+  const how = { dir: t.spawn.dir ?? "", claude: true, resume, flags: t.spawn.flags ?? "", seen: sessionSeen(t), prompt: "", run: "", agent: t.spawn.agent ?? "" };
+  api
+    .conversationElsewhere(t.session, how)
+    .then((w) => {
+      if (w) showElsewhere(key, w);
+    })
+    .catch(() => {})
+    .finally(() => placing.delete(key));
+}
+
+/** Points a local pane at its conversation where it is (the same place in the same tab). */
+export function showElsewhere(key: string, w: Elsewhere) {
+  const t = state.tabs.find((x) => x.key === key);
+  if (!t || t.kind !== "local" || t.termId || !w.session) return; // attached meanwhile, or nothing to show yet
+  const name = paneTitle(t);
+  if (paneForSession(w.machine, w.session)) {
+    closeTab(key, false); // shown in another pane already: that one stays
+  } else {
+    // Running there: attach. Only last seen running there: its session comes back only if that
+    // machine restarted since; ended there on purpose, it isn't started again (see sessionSeen).
+    if (!w.live && w.at) aliveAt.set(key, w.at * 1000);
+    else aliveAt.delete(key);
+    everAttached.delete(key);
+    attachedAt.delete(key);
+    const local = w.machine === LOCAL;
+    const dir = w.path || t.cwd || t.spawn?.dir;
+    const flags = w.flags || t.flags;
+    updateTab(key, {
+      kind: local ? "local" : "session",
+      machine: local ? undefined : w.machine,
+      session: w.session,
+      title: w.session,
+      cwd: dir,
+      running: undefined,
+      claude: true,
+      agent: undefined,
+      sid: w.sid,
+      flags,
+      spawn: { dir, claude: true, flags, resume: w.sid },
+      termId: undefined,
+      url: undefined,
+      exited: false,
+      error: undefined,
+      retry: { n: 1, at: Date.now() }, // attach now
+    });
+  }
+  // One word for all the panes it happened to at once (a restart brings them back together).
+  if (!movedOn) {
+    movedOn = {
+      names: [],
+      places: new Set(),
+      timer: window.setTimeout(() => {
+        const m = movedOn!;
+        movedOn = undefined;
+        const where = [...m.places].join(", ");
+        const one = m.names.length === 1;
+        toast(
+          "info",
+          one ? `${m.names[0]} is on ${where}` : `${m.names.length} conversations are on ${where}`,
+          one
+            ? "It went on there, so this Mac didn't resume it as well: its pane shows it where it is."
+            : "They went on there, so this Mac didn't resume them as well: each pane shows its conversation where it is.",
+        );
+      }, 1500),
+    };
+  }
+  movedOn.names.push(name);
+  movedOn.places.add(w.machine === LOCAL ? "another pane here" : w.machine);
 }
 
 /** Attach again right now (a wake, a click on "Retry", a machine that just came up). */
@@ -1515,10 +1612,13 @@ export function saveLayout() {
   // The sessions these panes show: another window asked to show one sends the user here,
   // and the shells among them are not for tidying up, attached right now or not.
   const keys = [...new Set(state.tabs.flatMap((t) => (tabMachine(t) && t.session ? [`${tabMachine(t)}/${t.session}`] : [])))].sort();
-  const sig = keys.join("\n");
+  // And the Claude conversations they are on: a session found running one with no window
+  // showing it opens where a pane had it (see adoptUnshown).
+  const sids = [...new Set([...state.tabs.flatMap((t) => (t.sid ? [t.sid] : [])), ...endedSids()])].sort();
+  const sig = `${keys.join("\n")}\n\n${sids.join("\n")}`;
   if (sig !== keptShells) {
     keptShells = sig;
-    api.windowSessions(keys).catch(() => {});
+    api.windowSessions(keys, sids).catch(() => {});
   }
 }
 
@@ -1609,6 +1709,7 @@ export function restoreLayout(machineNames: string[]) {
     // back yet can't write over them.
     layoutRestored = true;
     saveLayoutSoon();
+    for (const t of state.tabs) followElsewhere(t.key); // after a restart: the ones that went on elsewhere
   }
 }
 
@@ -1616,6 +1717,9 @@ export function restoreLayout(machineNames: string[]) {
 
 let layoutRestored = false;
 let layoutTimer: number | undefined;
+
+/** The window has its tabs back (or had none to bring back): changes to them are kept from now on. */
+export const layoutReady = () => layoutRestored;
 
 function saveLayoutSoon() {
   if (!layoutRestored) return;
@@ -1652,6 +1756,126 @@ function watchLayout() {
     if (document.visibilityState === "hidden") now();
   });
   window.addEventListener("pagehide", now);
+}
+
+// ---------- sessions nobody shows ----------
+
+// A Claude pane whose session ended leaves its place behind for a while: when its
+// conversation goes on in a session somewhere else (moved to another machine from the command
+// line), that session comes back where the pane was.
+type Ended = { at: number; group: string; near?: string; index: number; focused: boolean; after?: string };
+const ended = new Map<string, Ended>(); // Claude conversation → where its pane was
+const ENDED_FOR = 10 * 60_000;
+
+/** Closes a pane whose session ended, keeping its place for its conversation. */
+export function closeEnded(key: string) {
+  const t = state.tabs.find((x) => x.key === key);
+  const g = t && groupOf(key);
+  const sid = t?.sid;
+  if (sid && t.claude && g) {
+    const near = neighbor(g.layout, key, "left") ?? neighbor(g.layout, key, "up") ?? neighbor(g.layout, key, "right") ?? neighbor(g.layout, key, "down");
+    ended.set(sid, { at: Date.now(), group: g.id, near, index: state.groups.indexOf(g), focused: state.activeTab === key });
+  }
+  closeTab(key, false);
+  const e = sid && ended.get(sid);
+  if (e) e.after = state.activeGroup; // the tab in front once it closed: still in front, nothing else was chosen
+}
+
+const endedSids = () => {
+  const now = Date.now();
+  for (const [sid, e] of ended) if (now - e.at > ENDED_FOR) ended.delete(sid);
+  return [...ended.keys()];
+};
+
+/** Puts a session's pane back where a pane on its conversation was: next to its old neighbour, or as a tab where its tab was. */
+function putBack(tab: Tab, was: Ended) {
+  setState((st) => {
+    const g = st.groups.find((x) => x.id === was.group);
+    // Back in front only when nothing else was chosen since, and soon.
+    const front = was.focused && Date.now() - was.at < 60_000 && st.activeGroup === (g ? was.group : was.after);
+    if (g) {
+      const target = was.near && leaves(g.layout).includes(was.near) ? was.near : g.focus;
+      const layout = splitLayout(g.layout, target, tab.key, "row");
+      return { tabs: [...st.tabs, tab], groups: st.groups.map((x) => (x.id === g.id ? { ...x, layout, focus: front ? tab.key : x.focus, zoom: false } : x)), activeTab: front ? tab.key : st.activeTab };
+    }
+    const ng: Group = { id: groupID(), layout: { pane: tab.key }, focus: tab.key, ws: st.workspace ?? undefined };
+    const groups = [...st.groups];
+    groups.splice(Math.min(was.index, groups.length), 0, ng);
+    return { tabs: [...st.tabs, tab], groups, activeGroup: front || !st.activeGroup ? ng.id : st.activeGroup, activeTab: front || !st.activeTab ? tab.key : st.activeTab };
+  });
+}
+
+// A session running an agent on a machine stays in view, the way windows come back with the
+// computer: one that no window shows (started or brought back from the command line, moved
+// over from a machine that went away, its pane lost) opens by itself. The app says which of
+// them are this window's to open (desktop/unshown.go); every few seconds it is asked. One
+// whose pane you closed stays put away until it ends.
+let adoptAt = 0;
+let adopting = false;
+
+function adoptUnshown() {
+  if (!layoutRestored || dormant || adopting || Date.now() - adoptAt < 4000) return;
+  adoptAt = Date.now();
+  adopting = true;
+  api
+    .adoptSessions()
+    .then((list) => {
+      if (list?.length) showAdopted(list);
+    })
+    .catch(() => {})
+    .finally(() => {
+      adopting = false;
+    });
+}
+
+/** How a session is made again if it ends before its pane attaches: as it was. */
+function spawnOf(s: Session): Tab["spawn"] {
+  if (s.claude) return { dir: s.path, claude: true, resume: s.sid, flags: s.flags };
+  if (s.agent) return { dir: s.path, agent: s.agent, resume: "continue" };
+  return { dir: s.path };
+}
+
+function showAdopted(list: Session[]) {
+  const known = new Set(state.machines.map((m) => m.machine.name));
+  const opened: string[] = [];
+  for (const s of list) {
+    if (paneForSession(s.machine, s.name)) continue;
+    const what: Partial<Tab> = { kind: "session", machine: s.machine, session: s.name, title: s.name, cwd: s.path, running: s.command, claude: s.claude, agent: s.agent, sid: s.sid, flags: s.flags, spawn: spawnOf(s) };
+    // Its pane closed a moment ago when its session ended here: it comes back there.
+    const was = s.sid ? ended.get(s.sid) : undefined;
+    if (was && Date.now() - was.at < ENDED_FOR) {
+      ended.delete(s.sid!);
+      const tab = { key: tabKey(), ...what } as Tab;
+      putBack(tab, was);
+      opened.push(tab.key);
+      continue;
+    }
+    // A pane that lost this conversation (its machine went away, or it stopped on an error)
+    // takes it where it is.
+    const lost = s.sid ? state.tabs.find((t) => t.sid === s.sid && t.kind === "session" && (!!t.error || !known.has(t.machine ?? ""))) : undefined;
+    if (lost) {
+      if (lost.termId) api.closeTerminal(lost.termId).catch(() => {});
+      aliveAt.delete(lost.key);
+      everAttached.delete(lost.key);
+      attachedAt.delete(lost.key);
+      updateTab(lost.key, { ...what, termId: undefined, url: undefined, exited: false, error: undefined, retry: { n: 1, at: Date.now() } });
+      opened.push(lost.key);
+      continue;
+    }
+    // Otherwise a tab of its own, behind the one in front: nothing is taken from under you.
+    const tab = { key: tabKey(), ...what } as Tab;
+    const g: Group = { id: groupID(), layout: { pane: tab.key }, focus: tab.key, ws: state.workspace ?? undefined };
+    setState((st) => ({ tabs: [...st.tabs, tab], groups: [...st.groups, g], activeGroup: st.activeGroup ?? g.id, activeTab: st.activeTab ?? tab.key }));
+    opened.push(tab.key);
+  }
+  if (!opened.length) return;
+  const machines = [...new Set(list.map((s) => s.machine))].join(", ");
+  toast(
+    "info",
+    opened.length === 1 ? `A session on ${machines} is open again` : `${opened.length} sessions on ${machines} are open again`,
+    "No window showed them. Close a pane to put its session away.",
+    { label: "Show", run: () => focusPane(opened[0]) },
+  );
 }
 
 export function sessionFor(tab: Tab | undefined, sessions: Session[]): Session | undefined {
@@ -1765,6 +1989,7 @@ export function wireEvents() {
   watchLayout();
   if (wired) return;
   wired = true;
+  window.setInterval(adoptUnshown, 5000);
   on<string>("app-icon", (appIcon) => setState((s) => (s.info ? { info: { ...s.info, appIcon } } : {})));
   on<OpInfo>("op:start", (info) => {
     setState((s) => ({
@@ -1831,6 +2056,10 @@ export function wireEvents() {
     });
   });
   on<SessionsView>("sessions", applySessions);
+  // Turned on by itself once there was something to come back to (desktop/continuity.go).
+  on<boolean>("open-at-login", () =>
+    toast("info", "Lungo now opens when you log in", "So after a restart your synced folders, the clipboard and every session come back by themselves. Turn it off in Settings."),
+  );
   // Settings another window changed (see lib/prefs): into this page's storage, and the ones
   // on screen take effect at once.
   on<Record<string, string>>("prefs", (prefs) => {

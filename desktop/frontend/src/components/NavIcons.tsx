@@ -4,7 +4,7 @@
 // out of it (a mask), so they show whatever is behind the icon.
 import { useId, type ReactNode } from "react";
 
-export type NavIconName = "home" | "sessions" | "machines" | "sync" | "keys" | "folders" | "accounts" | "settings" | "sidebar";
+export type NavIconName = "home" | "sessions" | "machines" | "sync" | "keys" | "folders" | "accounts" | "settings" | "sidebar" | "browser";
 
 const STROKE = 1.7;
 
@@ -147,6 +147,24 @@ const draw: Record<NavIconName, (filled: boolean) => ReactNode> = {
       <circle cx="9.5" cy="16.5" r="2.6" fill={filled ? "currentColor" : "none"} />
     </>
   ),
+  // A globe: the browser agents work in.
+  browser: (filled) => {
+    const ball = <circle cx="12" cy="12" r="8.4" />;
+    const lines = (
+      <>
+        <path d="M3.9 12h16.2" fill="none" />
+        <path d="M12 3.7c2.3 2.3 3.4 5.1 3.4 8.3s-1.1 6-3.4 8.3c-2.3-2.3-3.4-5.1-3.4-8.3s1.1-6 3.4-8.3z" fill="none" />
+      </>
+    );
+    return filled ? (
+      <Cut shape={ball} cuts={lines} />
+    ) : (
+      <>
+        {ball}
+        {lines}
+      </>
+    );
+  },
   // A window with its sidebar.
   sidebar: (filled) => (
     <>

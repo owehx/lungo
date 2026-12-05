@@ -406,6 +406,8 @@ func (e *Engine) StartSession(ctx context.Context, machine, session string, o At
 		}
 	} else if LocalTmux() == "" {
 		return ErrNoLocalTmux
+	} else if w := e.localResumeElsewhere(ctx, session, o, true); w != nil {
+		return &ElsewhereError{*w} // the same conversation isn't run in two places
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

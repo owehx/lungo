@@ -318,6 +318,9 @@ func (e *Engine) MoveFolder(ctx context.Context, from, to, dir string, r events.
 // Between this computer and a machine, after PrecopyMove, only what changed since goes after
 // the stop: seconds, however big the folder (movesync.go).
 func (e *Engine) MoveSession(ctx context.Context, from, session, to, dir string, r events.Reporter) (MoveResult, error) {
+	if res, ok, err := e.moveSynced(ctx, from, session, to, dir, r); ok {
+		return res, err
+	}
 	events.Stepf(r, "Getting %s ready", machineLabel(to))
 	plan, err := e.PlanMove(ctx, from, to, dir)
 	if err != nil {
@@ -334,6 +337,39 @@ func (e *Engine) MoveSession(ctx context.Context, from, session, to, dir string,
 		return e.sendQuick(ctx, plan, r, true)
 	}
 	return e.send(ctx, plan, r)
+}
+
+// moveSynced moves a session between the two sides of a synced folder (wsync.go): everything
+// is there already, so it only stops here, waits a moment for its last words to go across, and
+// says where to pick it up. Not ok: the folder isn't a synced pair being kept in sync now.
+func (e *Engine) moveSynced(ctx context.Context, from, session, to, dir string, r events.Reporter) (MoveResult, bool, error) {
+	f, toDir, ok := SyncedPlace(from, to, dir)
+	if !ok {
+		return MoveResult{}, false, nil
+	}
+	running := false
+	for _, s := range SyncStatuses() {
+		if s.ID == f.ID && s.Running && s.Status.State == "watching" {
+			running = true
+		}
+	}
+	if !running {
+		return MoveResult{}, false, nil // not being kept in sync right now: copy as usual
+	}
+	res := MoveResult{MovePlan: MovePlan{From: from, To: to, FromDir: dir, ToDir: toDir, Name: path.Base(dir), Exists: true}}
+	if session != "" {
+		events.Stepf(r, "Stopping it on %s", machineLabel(from))
+		if err := e.KillSession(ctx, from, session); err != nil {
+			return res, true, err
+		}
+	}
+	events.Stepf(r, "%s is kept in sync with %s: picking it up there", res.Name, f.Machine)
+	if !WaitSynced(ctx, f.ID, time.Now().Add(300*time.Millisecond), 20*time.Second) {
+		events.Warnf(r, "The sync with %s hasn't caught up yet; the last lines may arrive a moment later", f.Machine)
+	}
+	res.Latest = e.latestConversation(ctx, to, toDir)
+	events.Donef(r, "%s is on %s at %s", res.Name, machineLabel(to), toDir)
+	return res, true, nil
 }
 
 // send does what plan says: the folder, then the Claude conversations that ran in it.

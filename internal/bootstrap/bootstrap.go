@@ -52,6 +52,13 @@ func Render(o Options) string {
 	return b.String()
 }
 
+// KeepSessions, run as the user on a machine, turns lingering on where it's off. tmux 3.4+
+// starts each pane in a scope of the user's systemd instance, and without lingering systemd
+// stops that instance, and every pane in it, once the last SSH connection ends: the computer
+// they were opened from crashing, sleeping or losing its network ended every session on the
+// machine. Where there is no logind (a Mac), it does nothing.
+const KeepSessions = `[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != no ] || loginctl enable-linger 2>/dev/null || sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true;`
+
 // LogPath is where the script writes its log on the machine.
 const LogPath = "/var/log/skybuild-setup.log"
 

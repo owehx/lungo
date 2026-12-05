@@ -1,8 +1,9 @@
 // The cloud button on a pane: the session goes to another device (the Mac mini, a cloud
 // machine, this Mac) and carries on there, in the same pane. See lib/move.
-import { Cloud, CloudUpload, Undo2, Zap } from "lucide-react";
+import { Cloud, CloudCheck, CloudUpload, RefreshCw, Undo2, Zap } from "lucide-react";
 import { type Session } from "../lib/api";
 import { cancelMove, canMove, deviceName, moveNow, moveSession, useMoving, type Moving } from "../lib/move";
+import { startSync, stopSync, syncedFor, syncLine, useSynced } from "../lib/synced";
 import { LOCAL, machineLabel, tabMachine, useStore, type Tab } from "../lib/store";
 import { cx } from "../lib/util";
 import { LocalIcon, ProviderIcon } from "./Brand";
@@ -16,8 +17,13 @@ export function MoveButton({ tab, session, className }: { tab: Tab; session?: Se
   const machines = useStore((s) => s.machines);
   const move = useMoving(tab.key);
   const pct = useCopyPct(move?.phase === "copying" ? move.op : undefined);
+  const synced = useSynced();
   const from = tabMachine(tab);
   if (!from || !canMove(tab, session)) return null;
+  const dir = tab.cwd ?? session?.path;
+  const pair = syncedFor(synced, from, dir);
+  const twin = pair ? (from === LOCAL ? pair.machine : LOCAL) : undefined; // where it is kept in sync with
+  const inSync = !!pair && pair.running && pair.status.state === "watching";
   const up = (status?: string) => status === "running" || !status;
   const devices = [
     ...machines
@@ -26,12 +32,39 @@ export function MoveButton({ tab, session, className }: { tab: Tab; session?: Se
       .map((m) => ({
         id: m.machine.name,
         icon: <ProviderIcon provider={m.machine.provider} os={m.machine.os} size={13} />,
-        hint: !up(m.machine.status) ? m.machine.status : m.machine.os === "darwin" ? "Mac" : m.machine.region || m.providerLabel,
+        hint: !up(m.machine.status)
+          ? m.machine.status
+          : m.machine.name === twin && inSync
+            ? "in sync · instant"
+            : m.machine.os === "darwin"
+              ? "Mac"
+              : m.machine.region || m.providerLabel,
         ok: up(m.machine.status),
       })),
-    ...(from !== LOCAL ? [{ id: LOCAL, icon: <LocalIcon size={13} />, hint: "", ok: true }] : []),
+    ...(from !== LOCAL ? [{ id: LOCAL, icon: <LocalIcon size={13} />, hint: twin === LOCAL && inSync ? "in sync · instant" : "", ok: true }] : []),
   ];
   if (!devices.length) return null;
+
+  // Keeping the folder the same on both sides, both ways: then moving takes a moment, and
+  // /resume there lists every conversation that ran here.
+  const syncRows = (): MenuRow[] => {
+    const name = dir?.split("/").filter(Boolean).pop() ?? "this folder";
+    if (pair) {
+      return [
+        "sep",
+        { custom: <div className="max-w-[260px] px-2 pt-1 pb-1 text-[11px] leading-snug text-subtle">{name}: {syncLine(pair)}. Code, git and Claude conversations, both ways.</div> },
+        { label: `Stop syncing with ${deviceName(twin!)}`, icon: <RefreshCw size={13} />, onClick: () => void stopSync(pair) },
+      ];
+    }
+    if (from !== LOCAL || !dir) return [];
+    const targets = devices.filter((d) => d.id !== LOCAL && d.ok);
+    if (!targets.length) return [];
+    return [
+      "sep",
+      { custom: <div className="px-2 pt-1 pb-1 text-[11px] text-subtle">Keep {name} in sync with</div> },
+      ...targets.map((d) => ({ label: deviceName(d.id), icon: <RefreshCw size={13} />, hint: "both ways", onClick: () => void startSync(d.id, dir) })),
+    ];
+  };
 
   const ahead = move && (move.phase === "copying" || move.phase === "waiting"); // still here, still working
   const open = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -51,23 +84,32 @@ export function MoveButton({ tab, session, className }: { tab: Tab; session?: Se
       : [
           { custom: <div className="px-2 pt-1 pb-1 text-[11px] text-subtle">Move this session to</div> },
           ...devices.map((d) => ({ label: deviceName(d.id), icon: d.icon, hint: d.hint, disabled: !d.ok, onClick: () => void moveSession(tab, session, d.id) })),
+          ...syncRows(),
         ];
     showMenu({ clientX: r.right, clientY: r.bottom + 4 }, rows);
   };
   return (
     <button
-      title={move ? (ahead ? aheadLine(move, pct) : `Moving to ${deviceIn(move.to)}…`) : `Move to another device: it carries on there (${devices.map((d) => deviceName(d.id)).join(", ")})`}
+      title={
+        move
+          ? ahead
+            ? aheadLine(move, pct)
+            : `Moving to ${deviceIn(move.to)}…`
+          : pair
+            ? `${syncLine(pair)}: moving there takes a moment`
+            : `Move to another device: it carries on there (${devices.map((d) => deviceName(d.id)).join(", ")})`
+      }
       disabled={!!move && !ahead}
       onClick={open}
       onMouseDown={(e) => e.stopPropagation()} // not the start of dragging the pane
       className={cx(
         "flex items-center justify-center gap-1 rounded text-subtle transition-colors hover:bg-active hover:text-fg disabled:hover:bg-transparent",
-        move && "text-accent",
+        (move || inSync) && "text-accent",
         className ?? "h-5 min-w-5",
         move?.phase === "copying" && pct !== undefined && "px-1",
       )}
     >
-      {move ? <CloudUpload size={13} className={cx(move.phase !== "waiting" && "sky-lift")} /> : <Cloud size={13} />}
+      {move ? <CloudUpload size={13} className={cx(move.phase !== "waiting" && "sky-lift")} /> : pair ? <CloudCheck size={13} /> : <Cloud size={13} />}
       {move?.phase === "copying" && pct !== undefined && <span className="text-[10.5px] tabular-nums">{pct}%</span>}
     </button>
   );

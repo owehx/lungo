@@ -2,6 +2,7 @@ package sshx
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,6 +38,39 @@ func TestWriteConfig(t *testing.T) {
 	u2, _ := os.ReadFile(filepath.Join(home, ".ssh", "config"))
 	if strings.Count(string(u2), "Include") != 1 {
 		t.Error("Include added twice")
+	}
+}
+
+// Keystrokes to a machine go out as typed, by its name or its address, without taking away
+// the user's own IgnoreUnknown (only the first one ssh finds counts).
+func TestWriteConfigKeystrokeTiming(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SKYBUILD_HOME", filepath.Join(home, ".skybuild"))
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte("Host *\n  IgnoreUnknown UseKeychain,AddKeysToAgent\n  UseKeychain yes\n"), 0o600)
+	ms := []*model.Machine{{Name: "box", User: "teddy", PublicIP: "34.1.2.3", CreatedAt: time.Now()}}
+	if err := WriteConfig(ms, func(m *model.Machine) Route { return Route{Host: m.Address(false)} }); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(home, ".skybuild", "ssh_config")
+	b, _ := os.ReadFile(cfg)
+	want := "Host box 34.1.2.3\n  IgnoreUnknown ObscureKeystrokeTiming,UseKeychain,AddKeysToAgent\n  ObscureKeystrokeTiming no\n"
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("ssh_config:\n%s\nwant it to contain:\n%s", b, want)
+	}
+	if !KeystrokeTimingKnown() {
+		t.Skip("this ssh has no ObscureKeystrokeTiming")
+	}
+	// The ssh here reads it, by name and by address, and keystrokes go out as typed.
+	for _, dest := range []string{"box", "teddy@34.1.2.3"} {
+		out, err := exec.Command("ssh", "-F", cfg, "-G", dest).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "obscurekeystroketiming no") {
+			t.Errorf("ssh -G %s: %v\n%s", dest, err, out)
+		}
+	}
+	if o := strings.Join((Target{Name: "box", User: "teddy", Host: "34.1.2.3", Port: 22}).TerminalOptions(), " "); !strings.Contains(o, "ObscureKeystrokeTiming=no") {
+		t.Errorf("TerminalOptions: %s", o)
 	}
 }
 

@@ -64,6 +64,9 @@ type Spec struct {
 	// Input sees what a client types before the program gets it; false drops it (someone who
 	// may only watch).
 	Input func([]byte) bool
+	// Relay: Args is an ssh command line to `sky-agent pty` on a machine, run through
+	// internal/relay (a pane that stays current on a slow link) instead of a local pty.
+	Relay bool
 }
 
 // proc is the platform PTY: a reader/writer plus resize and wait.
@@ -337,6 +340,10 @@ func (m *Manager) Start(s Spec) (Info, error) {
 	}
 	if s.Rows <= 0 {
 		s.Rows = 32
+	}
+	start := start
+	if s.Relay {
+		start = startRelay
 	}
 	p, err := start(s)
 	if err != nil {

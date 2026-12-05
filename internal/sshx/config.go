@@ -27,6 +27,7 @@ func WriteConfig(machines []*model.Machine, route func(*model.Machine) Route) er
 	}
 	var b strings.Builder
 	b.WriteString("# Written by sky. Edits are overwritten; change machines with `sky` instead.\n\n")
+	var typed []string // names and addresses typed into: see the block after the machines
 	for _, m := range machines {
 		if m.SSHAlias != "" {
 			continue // already in the user's own ssh config
@@ -36,6 +37,7 @@ func WriteConfig(machines []*model.Machine, route func(*model.Machine) Route) er
 		if host == "" {
 			continue
 		}
+		typed = append(typed, m.Name, host)
 		key := m.KeyPath
 		if key == "" {
 			key = paths.DefaultKey()
@@ -62,6 +64,16 @@ func WriteConfig(machines []*model.Machine, route func(*model.Machine) Route) er
 			b.WriteString("  ControlPersist 10m\n")
 		}
 		b.WriteString("\n")
+	}
+	if len(typed) > 0 && runtime.GOOS != "windows" {
+		// Keystrokes go out as they are typed, by name or by address (the app connects by
+		// address): see KeystrokeTimingKnown. An ssh older than 9.5 doesn't know the option,
+		// and an unknown option is fatal unless IgnoreUnknown names it; the user's own
+		// IgnoreUnknown patterns come along, since only the first IgnoreUnknown found counts.
+		b.WriteString("# Keystrokes go out as typed (ssh 9.5+ otherwise holds each up to 20 ms).\n")
+		fmt.Fprintf(&b, "Host %s\n", strings.Join(typed, " "))
+		fmt.Fprintf(&b, "  IgnoreUnknown %s\n", strings.Join(append([]string{"ObscureKeystrokeTiming"}, userIgnoreUnknown()...), ","))
+		b.WriteString("  ObscureKeystrokeTiming no\n\n")
 	}
 	// Written whole and only on change: ssh (yours, Claude's) may be reading it this moment.
 	if _, err := paths.WriteFile(paths.SSHConfig(), []byte(b.String()), 0o600); err != nil {
@@ -93,6 +105,26 @@ func ensureInclude() error {
 	out := includeMarker + "\n" + line + "\n\n" + string(cur)
 	_, err = paths.WriteFile(user, []byte(out), 0o600)
 	return err
+}
+
+// userIgnoreUnknown is the patterns of every IgnoreUnknown line in ~/.ssh/config.
+func userIgnoreUnknown() []string {
+	cur, err := os.ReadFile(paths.UserSSHConfig())
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(cur), "\n") {
+		f := strings.Fields(strings.ReplaceAll(line, "=", " "))
+		if len(f) >= 2 && strings.EqualFold(f[0], "IgnoreUnknown") {
+			for _, p := range strings.Split(strings.Join(f[1:], ""), ",") {
+				if p != "" && !strings.EqualFold(p, "ObscureKeystrokeTiming") {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // RemoveInclude takes sky's line back out of ~/.ssh/config.

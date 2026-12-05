@@ -54,6 +54,7 @@ type poller struct {
 	lastLocal   atomic.Int64
 	limitKick   atomic.Int64 // when a session stopped at a limit last ran a rotation pass early
 	mirrors     mirrors      // folders here following sessions that moved to machines (mirrors.go)
+	synced      syncedRuns   // folders kept in sync with machines, both ways (wsync.go)
 }
 
 // begin starts a refresh unless one is already running, and reports whether it did. One
@@ -99,6 +100,9 @@ func (p *poller) run(ctx context.Context) {
 	defer mirrorTick.Stop()
 	accountsTick := time.NewTicker(3 * time.Second)
 	defer accountsTick.Stop()
+	loginsTick := time.NewTicker(10 * time.Minute)
+	defer loginsTick.Stop()
+	loginsFirst := time.After(45 * time.Second) // once the app has settled
 	defer shareTick.Stop()
 	accountsSeen := accountFilesStamp()
 	defer reapTick.Stop()
@@ -111,6 +115,7 @@ func (p *poller) run(ctx context.Context) {
 		go p.refreshLocal(ctx)
 		go p.refresh(ctx)
 		go p.a.RefreshMachines()
+		go p.keepSynced(ctx) // at once: after a restart the sync is back before the first tick
 	} else {
 		p.follow(ctx)
 	}
@@ -140,10 +145,19 @@ func (p *poller) run(ctx context.Context) {
 				}
 				p.kickOnLimit(ctx)
 			}
+		case <-loginsFirst:
+			if p.primary() {
+				go p.a.keepLoginsCurrent(ctx)
+			}
+		case <-loginsTick.C:
+			if p.primary() {
+				go p.a.keepLoginsCurrent(ctx)
+			}
 		case <-mirrorTick.C:
 			if p.followsMirrors() {
 				go p.followMirrors(ctx)
 			}
+			go p.keepSynced(ctx)
 		case <-shareTick.C:
 			if !p.primary() {
 				p.follow(ctx)
@@ -261,6 +275,9 @@ func (p *poller) refreshLocal(ctx context.Context) {
 		p.local = list
 	}
 	p.mu.Unlock()
+	if err == nil {
+		engine.NoteSessions(engine.LocalMachine, list) // where conversations run (engine/elsewhere.go)
+	}
 	p.publish()
 }
 
@@ -447,6 +464,9 @@ func (p *poller) refresh(ctx context.Context) SessionsView {
 				p.remote[name] = list
 			}
 			p.mu.Unlock()
+			if err == nil {
+				engine.NoteSessions(name, list)
+			}
 			p.publish()
 		}()
 	}

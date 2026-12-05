@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Copy,
+  CopyPlus,
   ExternalLink,
   Files,
   HardDrive,
@@ -46,6 +47,7 @@ import {
   useNow,
 } from "../components/ui";
 import { OpLog } from "../components/OpLog";
+import { CopyMachineDialog } from "../components/CopyMachine";
 import { BrandIcon, ProviderIcon, SessionIcon } from "../components/Brand";
 import { addCandidate, discoverMachines, type Candidate } from "../lib/discover";
 import { startsOnDemand, uptimeText, useHealth, useHealthView } from "../lib/health";
@@ -263,32 +265,37 @@ function MachineMenu({ mv }: { mv: MachineView }) {
   const m = mv.machine;
   const cloud = m.provider !== "ssh";
   const stopped = m.status === "stopped";
+  const [copying, setCopying] = useState(false);
   return (
-    <Menu
-      trigger={
-        <IconButton label="More">
-          <MoreHorizontal size={15} />
-        </IconButton>
-      }
-      items={[
-        { label: "Open in Terminal app", icon: <ExternalLink size={13} />, onClick: () => api.connect(m.name).catch((e) => toast("error", "Couldn't open", errText(e))) },
-        { label: `Copy "${mv.sshShort}"`, icon: <Copy size={13} />, onClick: () => api.copy(mv.sshShort).then(() => toast("info", "Copied", mv.sshShort)) },
-        { label: "Copy full ssh command", icon: <Copy size={13} />, onClick: () => api.copy(mv.sshFull).then(() => toast("info", "Copied", mv.sshFull)) },
-        "sep",
-        ...(cloud
-          ? [
-              stopped
-                ? { label: "Start", icon: <Play size={13} />, onClick: () => runOp(api.startMachine(m.name)) }
-                : { label: "Stop", icon: <Power size={13} />, onClick: () => runOp(api.stopMachine(m.name)) },
-              { label: "Restart", icon: <RotateCcw size={13} />, disabled: stopped, onClick: () => runOp(api.restartMachine(m.name)) },
-            ]
-          : []),
-        { label: "Sync now", icon: <RefreshCw size={13} />, disabled: stopped, onClick: () => runOp(api.sync([m.name])) },
-        { label: "Details…", icon: <Server size={13} />, onClick: () => setState({ machineSheet: m.name }) },
-        "sep",
-        { label: cloud ? "Delete…" : "Remove…", icon: <Trash2 size={13} />, danger: true, onClick: () => setState({ machineSheet: m.name }) },
-      ]}
-    />
+    <>
+      <Menu
+        trigger={
+          <IconButton label="More">
+            <MoreHorizontal size={15} />
+          </IconButton>
+        }
+        items={[
+          { label: "Open in Terminal app", icon: <ExternalLink size={13} />, onClick: () => api.connect(m.name).catch((e) => toast("error", "Couldn't open", errText(e))) },
+          { label: `Copy "${mv.sshShort}"`, icon: <Copy size={13} />, onClick: () => api.copy(mv.sshShort).then(() => toast("info", "Copied", mv.sshShort)) },
+          { label: "Copy full ssh command", icon: <Copy size={13} />, onClick: () => api.copy(mv.sshFull).then(() => toast("info", "Copied", mv.sshFull)) },
+          "sep",
+          ...(cloud
+            ? [
+                stopped
+                  ? { label: "Start", icon: <Play size={13} />, onClick: () => runOp(api.startMachine(m.name)) }
+                  : { label: "Stop", icon: <Power size={13} />, onClick: () => runOp(api.stopMachine(m.name)) },
+                { label: "Restart", icon: <RotateCcw size={13} />, disabled: stopped, onClick: () => runOp(api.restartMachine(m.name)) },
+              ]
+            : []),
+          { label: "Sync now", icon: <RefreshCw size={13} />, disabled: stopped, onClick: () => runOp(api.sync([m.name])) },
+          { label: "Details…", icon: <Server size={13} />, onClick: () => setState({ machineSheet: m.name }) },
+          ...(m.provider === "gcp" ? [{ label: "Copy machine…", icon: <CopyPlus size={13} />, onClick: () => setCopying(true) }] : []),
+          "sep",
+          { label: cloud ? "Delete…" : "Remove…", icon: <Trash2 size={13} />, danger: true, onClick: () => setState({ machineSheet: m.name }) },
+        ]}
+      />
+      {copying && <CopyMachineDialog from={m.name} onClose={() => setCopying(false)} />}
+    </>
   );
 }
 

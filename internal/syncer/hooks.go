@@ -122,6 +122,7 @@ func (x *run) syncTmux() error {
 	if strings.TrimSpace(x.shOK("command -v tmux")) == "" {
 		return nil
 	}
+	x.keepSessionsRunning()
 	changed := false
 	have := strings.Fields(x.shOK(shaFn + "h .skybuild/tmux.conf 2>/dev/null"))
 	if len(have) == 0 || have[0] != hash([]byte(bootstrap.TmuxManaged)) {
@@ -144,4 +145,22 @@ func (x *run) syncTmux() error {
 		x.shOK("tmux source-file ~/.tmux.conf 2>/dev/null")
 	}
 	return nil
+}
+
+// keepSessionsRunning has a Linux machine keep the user's sessions while nobody is connected.
+// tmux 3.4+ starts each pane in a scope of the user's systemd instance; without lingering,
+// systemd stops that instance, and every pane in it, once the last SSH connection ends, so a
+// laptop that crashed or lost its network took every session on the machine down with it.
+func (x *run) keepSessionsRunning() {
+	if x.remoteOS != "linux" {
+		return
+	}
+	if strings.TrimSpace(x.shOK(`loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null`)) != "no" {
+		return // on already, or no systemd
+	}
+	x.change("sessions keep running while nobody is connected (lingering on)")
+	if x.opts.DryRun {
+		return
+	}
+	x.shOK(bootstrap.KeepSessions)
 }

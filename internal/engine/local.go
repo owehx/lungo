@@ -200,7 +200,8 @@ func (e *Engine) runOn(ctx context.Context, machine, script string) (string, err
 }
 
 // LocalAttachArgs is the command that opens a session on this computer in a terminal,
-// creating it first when it doesn't exist (see AttachArgsIn).
+// creating it first when it doesn't exist (see AttachArgsIn). One that would resume a
+// conversation running, or gone on, somewhere else fails with an *ElsewhereError instead.
 func (e *Engine) LocalAttachArgs(session string, o AttachOptions) ([]string, error) {
 	pre, err := localPrelude()
 	if err != nil {
@@ -208,6 +209,9 @@ func (e *Engine) LocalAttachArgs(session string, o AttachOptions) ([]string, err
 	}
 	if session == "" {
 		return nil, errors.New("a session name is needed")
+	}
+	if w := e.localResumeElsewhere(context.Background(), session, o, true); w != nil {
+		return nil, &ElsewhereError{*w}
 	}
 	// No exec at the end: `tmux` is a shell function here.
 	return []string{"/bin/sh", "-c", pre + attachScriptWith("tmux", session, o)}, nil

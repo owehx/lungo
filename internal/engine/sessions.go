@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"skybuild/internal/bootstrap"
 	"skybuild/internal/model"
 	"skybuild/internal/osx"
 	"skybuild/internal/paths"
@@ -539,7 +540,7 @@ func (e *Engine) NewSession(ctx context.Context, machine string, o SessionOption
 	} else {
 		cd = sshx.Quote(cd)
 	}
-	cmd := "mkdir -p " + cd + " && cd " + cd + " && tmux new-session -d -s " + sshx.Quote(name) + " -c \"$PWD\""
+	cmd := bootstrap.KeepSessions + " mkdir -p " + cd + " && cd " + cd + " && tmux new-session -d -s " + sshx.Quote(name) + " -c \"$PWD\""
 	if o.Claude {
 		// You picked this folder, so skip Claude's "do you trust this folder" prompt for it.
 		if err := e.trustDir(ctx, m, cd); err != nil {
@@ -857,7 +858,8 @@ func attachScriptWith(final, session string, o AttachOptions) string {
 	// What is typed into a new session, unless its folder is gone: then a line saying so.
 	typeLine := `if [ -n "$gone" ]; then tmux send-keys -t "=$s:" "# skybuild: $gone is not there any more, so nothing was started" Enter; else tmux send-keys -t "=$s:" "$line" Enter; fi`
 	// No status line in sessions made for a pane: the app shows the machine and the name.
-	create := `tmux new-session -d -s "$s" -c "$PWD" && tmux set-option -t "=$s:" status off >/dev/null 2>&1;`
+	// A session made here outlives the connection that made it (bootstrap.KeepSessions).
+	create := bootstrap.KeepSessions + ` tmux new-session -d -s "$s" -c "$PWD" && tmux set-option -t "=$s:" status off >/dev/null 2>&1;`
 	if claude {
 		// Type claude into the session's own shell (it has the user's environment), then
 		// answer Claude's "trust this folder" prompt: the user asked for Claude right here.

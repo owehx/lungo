@@ -113,12 +113,16 @@ func (x *run) syncGitHub() error {
 	if strings.TrimSpace(x.shOK("command -v gh")) == "" {
 		return fmt.Errorf("gh isn't installed on %s", x.m.Name)
 	}
+	several := false
 	for host, accts := range local {
 		var ok []ghAccount
 		for _, a := range accts {
 			if a.State == "success" {
 				ok = append(ok, a)
 			}
+		}
+		if host == "github.com" && len(ok) > 1 {
+			several = true
 		}
 		sort.SliceStable(ok, func(i, j int) bool { return !ok[i].Active && ok[j].Active }) // active last
 		for _, a := range ok {
@@ -169,6 +173,10 @@ func (x *run) syncGitHub() error {
 		if !x.opts.DryRun {
 			x.shOK("gh auth setup-git")
 		}
+	}
+	// With several accounts, gh and git on the machine pick the one each repo needs.
+	if several {
+		return x.installGHPicker()
 	}
 	return nil
 }
@@ -356,6 +364,52 @@ var credentials = []credSpec{
 	cs("Cargo", "rust", ".cargo", "credentials.toml"),
 }
 
+// macOnlyDockerHelpers are Docker credential helpers that only exist on a Mac (Docker
+// Desktop's and the macOS keychain's).
+var macOnlyDockerHelpers = map[string]bool{"desktop": true, "osxkeychain": true}
+
+// dockerConfigFor turns this Mac's ~/.docker/config.json into one that works on a Linux
+// machine. Copied as it is, it names Docker Desktop's context ("desktop-linux"), which
+// doesn't exist there, so every docker command fails; and its keychain credential helper,
+// so every pull fails. The machine uses its own daemon and pulls anonymously where the
+// login lived in the keychain; logins written into the file (auths) and helpers that
+// exist on Linux (gcloud, ecr-login) still go along.
+func dockerConfigFor(data []byte) []byte {
+	var c map[string]any
+	if json.Unmarshal(data, &c) != nil {
+		return data
+	}
+	delete(c, "currentContext") // contexts are each computer's own, and aren't copied
+	if h, _ := c["credsStore"].(string); macOnlyDockerHelpers[h] {
+		delete(c, "credsStore")
+	}
+	if hs, ok := c["credHelpers"].(map[string]any); ok {
+		for reg, h := range hs {
+			if s, _ := h.(string); macOnlyDockerHelpers[s] {
+				delete(hs, reg)
+			}
+		}
+	}
+	if dirs, ok := c["cliPluginsExtraDirs"].([]any); ok {
+		kept := []any{}
+		for _, d := range dirs {
+			if s, _ := d.(string); !strings.HasPrefix(s, "/opt/homebrew/") && !strings.HasPrefix(s, "/Applications/") {
+				kept = append(kept, d)
+			}
+		}
+		if len(kept) == 0 {
+			delete(c, "cliPluginsExtraDirs")
+		} else {
+			c["cliPluginsExtraDirs"] = kept
+		}
+	}
+	out, err := json.MarshalIndent(c, "", "\t")
+	if err != nil {
+		return data
+	}
+	return append(out, '\n')
+}
+
 // Credential is one CLI login sync knows about, as found on this computer.
 type Credential struct {
 	Path    string `json:"path"`  // under ~, as shown in settings
@@ -481,6 +535,9 @@ func (x *run) syncHomeFiles(pairs []homePair) error {
 			}
 			if isText(f.Data) {
 				f.Data = []byte(x.rewrite(string(f.Data)))
+			}
+			if f.Rel == ".docker/config.json" && runtime.GOOS == "darwin" && x.remoteOS != "darwin" {
+				f.Data = dockerConfigFor(f.Data)
 			}
 			f.Mode = 0o600
 			files = append(files, f)

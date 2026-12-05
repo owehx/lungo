@@ -57,18 +57,21 @@ type Settings struct {
 	// when they next start). By default they are restarted onto the new one when idle.
 	ClaudeLeaveSessions bool     `json:"claudeLeaveSessions,omitempty"`
 	ProjectRoots        []string `json:"projectRoots,omitempty"` // folders scanned for git repos (default: the usual code folders)
+	// Tell agents which CLI accounts there are (the cli-logins skill). On unless turned off.
+	AgentLogins *bool `json:"agentLogins,omitempty"`
 }
 
 // Config is the whole file.
 type Config struct {
-	Version        int                    `json:"version"`
-	Machines       []*model.Machine       `json:"machines"`
-	Links          []*model.Link          `json:"links"`
-	ClaudeAccounts []*model.ClaudeAccount `json:"claudeAccounts,omitempty"` // in priority order
-	APIKeys        []*model.APIKey        `json:"apiKeys,omitempty"`
-	Settings       Settings               `json:"settings"`
-	Projects       []*Project             `json:"projects,omitempty"` // repos and where they live on machines
-	Idle           map[string]IdleStop    `json:"idle,omitempty"`     // stop when idle, by machine name
+	Version        int                        `json:"version"`
+	Machines       []*model.Machine           `json:"machines"`
+	Links          []*model.Link              `json:"links"`
+	ClaudeAccounts []*model.ClaudeAccount     `json:"claudeAccounts,omitempty"` // in priority order
+	APIKeys        []*model.APIKey            `json:"apiKeys,omitempty"`
+	LoginNotes     map[string]model.LoginNote `json:"loginNotes,omitempty"` // by tool:account, see internal/logins
+	Settings       Settings                   `json:"settings"`
+	Projects       []*Project                 `json:"projects,omitempty"` // repos and where they live on machines
+	Idle           map[string]IdleStop        `json:"idle,omitempty"`     // stop when idle, by machine name
 
 	// Fields this build doesn't know (written by a newer sky or app) are carried through
 	// untouched, so an older CLI and a newer app can share the file without losing data.
@@ -116,10 +119,11 @@ func on(b *bool, def bool) bool {
 	return *b
 }
 
-func (s Settings) TailscaleOn() bool  { return on(s.Tailscale, true) }
-func (s Settings) DockerOn() bool     { return on(s.Docker, true) }
-func (s Settings) AutoTmuxOn() bool   { return on(s.AutoTmux, true) }
-func (s Settings) ClaudeAutoOn() bool { return on(s.ClaudeAuto, true) }
+func (s Settings) TailscaleOn() bool   { return on(s.Tailscale, true) }
+func (s Settings) DockerOn() bool      { return on(s.Docker, true) }
+func (s Settings) AutoTmuxOn() bool    { return on(s.AutoTmux, true) }
+func (s Settings) ClaudeAutoOn() bool  { return on(s.ClaudeAuto, true) }
+func (s Settings) AgentLoginsOn() bool { return on(s.AgentLogins, true) }
 
 // ClaudeSmart reports whether accounts are ranked automatically (the default) rather than
 // used in the order the user arranged them.

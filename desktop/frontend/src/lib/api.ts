@@ -185,6 +185,20 @@ export interface AttachOptions {
   run: string; // a command typed into a new shell session
   agent?: string; // start another agent than Claude: codex | grok | mantis
 }
+/**
+ * Where a conversation is when a pane on this computer mustn't resume it (desktop
+ * ConversationElsewhere): running on a machine or in another session here, or gone on there.
+ */
+export interface Elsewhere {
+  sid: string;
+  machine: string; // "@local": another session on this computer
+  session?: string; // the session it runs in there, or last ran in ("" / missing: none to show)
+  path?: string; // its folder there
+  flags?: string;
+  live: boolean; // running there now
+  unsure?: boolean; // the machine didn't answer: it may be running there
+  at?: number; // when it was last seen running there (unix seconds)
+}
 /** Whether sessions on this computer can outlive the app (they run in tmux). */
 export interface LocalTmuxInfo {
   installed: boolean;
@@ -399,6 +413,47 @@ export interface Credential {
   present: boolean;
   skipped: boolean;
 }
+/** One identity a CLI is signed in with (internal/logins). */
+export interface LoginAccount {
+  id: string;
+  name: string;
+  detail?: string;
+  kind?: string;
+  active: boolean;
+  state?: "ok" | "expired" | "error" | "";
+  problem?: string;
+  checked?: number;
+  use: string;
+  relogin?: string;
+  saved?: string;
+  label?: string;
+  note?: string;
+}
+/** A command-line tool and every account it is signed in with. */
+export interface LoginTool {
+  id: string;
+  label: string;
+  icon: string;
+  cli: string;
+  installed: boolean;
+  accounts: LoginAccount[];
+  where: string;
+  canSwitch: boolean;
+  canRemove: boolean;
+  add?: string;
+  addName?: string;
+  get?: string;
+  switch?: string;
+  cloud?: boolean;
+  quiet?: boolean;
+  multi: boolean;
+  error?: string;
+}
+export interface LoginsContext {
+  text: string;
+  path: string;
+  on: boolean;
+}
 export interface OpEnd {
   op: string;
   error?: string;
@@ -537,6 +592,16 @@ export const api = {
   setSyncItems: (n: string, items: string[]) => call<void>("SetSyncItems", n, items),
   lastSyncAll: () => call<Record<string, SyncResult>>("LastSyncAll"),
   credentials: () => call<Credential[]>("Credentials"),
+  logins: () => call<LoginTool[]>("Logins"),
+  checkLogins: () => call<LoginTool[]>("CheckLogins"),
+  loginsChecked: () => call<number>("LoginsChecked"),
+  useLogin: (tool: string, account: string) => call<void>("UseLogin", tool, account),
+  removeLogin: (tool: string, account: string) => call<void>("RemoveLogin", tool, account),
+  loginCommand: (tool: string, account: string, name: string) => call<string>("LoginCommand", tool, account, name),
+  setLoginNote: (tool: string, account: string, label: string, note: string) => call<void>("SetLoginNote", tool, account, label, note),
+  agentLogins: () => call<boolean>("AgentLogins"),
+  setAgentLogins: (on: boolean) => call<void>("SetAgentLogins", on),
+  loginsContext: () => call<LoginsContext>("LoginsContext"),
   closeShell: (machine: string, session: string) => call<void>("CloseShell", machine, session),
   apiKeys: () => call<APIKeyView[]>("APIKeys"),
   apiProviders: () => call<APIProvider[]>("APIProviders"),
@@ -593,8 +658,16 @@ export const api = {
   notify: (t: string, b: string) => call<void>("Notify", t, b),
 
   openSessionTerminal: (machine: string, session: string, o: AttachOptions, cols: number, rows: number) => call<TermInfo>("OpenSessionTerminal", machine, session, o, cols, rows),
-  windowSessions: (keys: string[]) => call<void>("WindowSessions", keys),
+  /** Whether opening a session here as o says would resume a conversation that is elsewhere, and where (null: it wouldn't). */
+  conversationElsewhere: (session: string, o: AttachOptions) => call<Elsewhere | null>("ConversationElsewhere", session, o),
+  windowSessions: (keys: string[], sids: string[]) => call<void>("WindowSessions", keys, sids),
+  /** Sessions on machines no window shows that this window is to open now (see desktop/unshown.go). */
+  adoptSessions: () => call<Session[] | null>("AdoptSessions"),
+  /** Sessions whose panes were closed while they keep running: not opened again by themselves. */
+  sessionsClosed: (refs: { machine: string; session: string; created?: string }[]) => call<void>("SessionsClosed", refs),
   paneGit: (machine: string, dir: string) => call<GitInfo>("PaneGit", machine, dir),
+  /** A session pane's recent history and screen, with colours, to scroll here (LocalScroll). */
+  paneHistory: (machine: string, session: string, lines: number) => call<string>("PaneHistory", machine, session, lines),
   sessionPorts: (machine: string) => call<Record<string, Port[]>>("SessionPorts", machine),
   listFiles: (machine: string, dir: string) => call<string[]>("ListFiles", machine, dir),
   findFile: (machine: string, session: string, dir: string, name: string) => call<RemoteFile[]>("FindFile", machine, session, dir, name),

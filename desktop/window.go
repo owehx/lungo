@@ -49,6 +49,7 @@ type window struct {
 	closing    atomic.Bool
 	quitByPeer atomic.Bool
 	updating   atomic.Bool // an update is to be installed as the app quits (see startInstaller)
+	unshown    unshownSince
 }
 
 // validID: what a window id can be (it names files).
@@ -331,6 +332,14 @@ func (w *window) leaving() (appQuit bool) {
 // forget drops this window for good: it won't come back, and its tabs and frame go (the
 // tabs are in the page's storage, which the next window to start clears; see Forgotten).
 func (w *window) forget() {
+	// Its sessions that go on running were closed with it: they stay out of sight.
+	var gone []SessionRef
+	for _, k := range readState(w.id).Sessions {
+		if m, sess, ok := strings.Cut(k, "/"); ok {
+			gone = append(gone, SessionRef{Machine: m, Session: sess})
+		}
+	}
+	noteClosed(gone)
 	updateSaved(func(s *savedWindows) {
 		s.IDs = slices.DeleteFunc(s.IDs, func(x string) bool { return x == w.id })
 		if !slices.Contains(s.Forgotten, w.id) {
@@ -389,10 +398,25 @@ func stateFile(id string) string { return filepath.Join(windowsDir(), id+".state
 
 type windowState struct {
 	Sessions []string `json:"sessions"`
+	Sids     []string `json:"sids,omitempty"` // the Claude conversations its panes are on
 }
 
-func (w *window) setSessions(keys []string) {
-	b, _ := json.Marshal(windowState{Sessions: keys})
+// setSessions keeps what this window's panes show. A session it shows anew is no longer one
+// closed on purpose (see unshown.go).
+func (w *window) setSessions(keys, sids []string) {
+	was := readState(w.id).Sessions
+	var fresh []string
+	for _, k := range keys {
+		if !slices.Contains(was, k) {
+			fresh = append(fresh, k)
+		}
+	}
+	reopened(fresh)
+	w.writeState(windowState{Sessions: keys, Sids: sids})
+}
+
+func (w *window) writeState(st windowState) {
+	b, _ := json.Marshal(st)
 	tmp := stateFile(w.id) + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
 		_ = os.Rename(tmp, stateFile(w.id))

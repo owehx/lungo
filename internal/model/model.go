@@ -181,6 +181,12 @@ func (a *ClaudeAccount) Name() string {
 
 // APIKey is an API key sky stores and puts on machines as an environment variable. The value
 // lives in the OS keychain; this is the non-secret part.
+// LoginNote is what you call one of a CLI's accounts and what it is for (agents are told).
+type LoginNote struct {
+	Label string `json:"label,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
 type APIKey struct {
 	Name     string    `json:"name"`               // OPENAI_API_KEY
 	Provider string    `json:"provider,omitempty"` // catalogue ID ("openai"), "" for custom

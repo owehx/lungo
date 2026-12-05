@@ -19,7 +19,7 @@ import (
 )
 
 func machineCommands() []*cobra.Command {
-	return []*cobra.Command{newCmd(), addCmd(), lsCmd(), healthCmd(), startCmd(), stopCmd(), restartCmd(), resizeCmd(), diskCmd(), idleCmd(), rmCmd(), importCmd()}
+	return []*cobra.Command{newCmd(), copyCmd(), addCmd(), lsCmd(), healthCmd(), startCmd(), stopCmd(), restartCmd(), resizeCmd(), diskCmd(), idleCmd(), rmCmd(), importCmd()}
 }
 
 // completeMachines offers machine names for shell completion.

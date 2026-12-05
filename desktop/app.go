@@ -49,11 +49,12 @@ type App struct {
 	poll  *poller
 	win   *window
 	share *sharing      // sessions shared with people on the tailnet, and joined (collab.go)
+	panes *paneDesk     // agents' requests for this window's panes (panetools.go)
 	ready chan struct{} // closed when startup has finished
 }
 
 func NewApp() *App {
-	return &App{eng: engine.New(), watches: map[string]context.CancelFunc{}, win: newWindow(), share: newSharing(), ready: make(chan struct{})}
+	return &App{eng: engine.New(), watches: map[string]context.CancelFunc{}, win: newWindow(), share: newSharing(), panes: newPaneDesk(), ready: make(chan struct{})}
 }
 
 // startup runs alongside the page loading, not before it (Wails starts both at once), so the
@@ -106,12 +107,14 @@ func (a *App) domReady(ctx context.Context) {
 	go a.updateLoop(ctx)
 	go a.watchPrefs(ctx)
 	a.runSharing()
+	a.startPanes(ctx)
 	go a.win.watchAsks(func(verb, machine, session string) {
 		wruntime.EventsEmit(ctx, "window-ask", map[string]string{"verb": verb, "machine": machine, "session": session})
 	})
 }
 
 func (a *App) shutdown(context.Context) {
+	a.panes.stop()
 	a.win.close()
 	a.forgetFrames()
 	if a.terms != nil {
@@ -1056,6 +1059,13 @@ func (a *App) OpenSessionTerminal(machine, session string, o engine.AttachOption
 	if local {
 		spec.Dir = paths.Home()
 	} else {
+		// Through the relay when the machine has the agent: the pane stays current on a
+		// slow line instead of freezing behind a queue of old screens (internal/relay).
+		relayCtx, relayDone := context.WithTimeout(a.ctx, 5*time.Second)
+		if rargs, ok := a.eng.RelayAttachArgs(relayCtx, machine, session, o, cols, rows); ok {
+			spec.Args, spec.Relay = rargs, true
+		}
+		relayDone()
 		// The machine's one shared connection first (made once, however many panes ask at
 		// the same moment); the pane's ssh then rides on it instead of making its own.
 		rc, cancel := context.WithTimeout(a.ctx, 8*time.Second)
@@ -1166,11 +1176,31 @@ func (a *App) SaveWindowLayout(layout string) error {
 	return a.win.saveLayout(layout)
 }
 
-// WindowSessions tells the app which sessions this window's panes show ("machine/session"):
-// another window asked to show one of them sends the user here, and shells any window
-// points at are never tidied away.
-func (a *App) WindowSessions(keys []string) {
-	a.win.setSessions(keys)
+// AdoptSessions is what this window is to open now of the sessions on machines that no
+// window shows (see unshown.go). They count as this window's from now on.
+func (a *App) AdoptSessions() []engine.Session {
+	if !restores() {
+		return nil // a hidden dev window or a test build takes none of the user's sessions
+	}
+	a.poll.mu.Lock()
+	list := slices.Clone(a.poll.last.Sessions)
+	a.poll.mu.Unlock()
+	return a.win.adopt(list, time.Now())
+}
+
+// SessionsClosed notes sessions whose panes were closed while they keep running: they are
+// not opened again by themselves.
+func (a *App) SessionsClosed(refs []SessionRef) {
+	if restores() {
+		noteClosed(refs)
+	}
+}
+
+// WindowSessions tells the app which sessions this window's panes show ("machine/session")
+// and which Claude conversations they are on: another window asked to show one of them
+// sends the user here, and shells any window points at are never tidied away.
+func (a *App) WindowSessions(keys, sids []string) {
+	a.win.setSessions(keys, sids)
 	keep := map[string][]string{}
 	for _, k := range keys {
 		if m, s, ok := strings.Cut(k, "/"); ok && strings.HasPrefix(s, engine.ShellPrefix) {

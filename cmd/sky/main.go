@@ -70,6 +70,14 @@ func main() {
 		c.GroupID = "work"
 		root.AddCommand(c)
 	}
+	if c := mcpCmd(); c != nil {
+		c.GroupID = "work"
+		root.AddCommand(c)
+	}
+	if c := textsCmd(); c != nil {
+		c.GroupID = "setup"
+		root.AddCommand(c)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

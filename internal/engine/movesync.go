@@ -482,6 +482,14 @@ func landAhead(stage, fromAbs, toAbs string, place bool) string {
 // session, which keeps running meanwhile; the move then sends only what changed. Call it as
 // often as you like. ErrNoPrecopy: this move can't be copied ahead.
 func (e *Engine) PrecopyMove(ctx context.Context, from, to, dir string, r events.Reporter) (MoveResult, error) {
+	if f, toDir, ok := SyncedPlace(from, to, dir); ok {
+		for _, s := range SyncStatuses() {
+			if s.ID == f.ID && s.Running && s.Status.State == "watching" {
+				events.Donef(r, "%s is kept in sync with %s: nothing to copy", filepath.Base(dir), f.Machine)
+				return MoveResult{MovePlan: MovePlan{From: from, To: to, FromDir: dir, ToDir: toDir, Name: filepath.Base(dir), Exists: true}}, nil
+			}
+		}
+	}
 	plan, err := e.PlanMove(ctx, from, to, dir)
 	if err != nil {
 		return MoveResult{}, err

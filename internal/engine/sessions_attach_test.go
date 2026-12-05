@@ -5,11 +5,15 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"skybuild/internal/bootstrap"
 )
 
 func TestAttachScript(t *testing.T) {
-	// Attaching to a session that exists changes nothing about it; one that doesn't is made in the home folder.
-	if got := attachScript("main", AttachOptions{}); got != `s='main'; cd "$HOME"; if ! tmux has-session -t "=$s" 2>/dev/null; then tmux new-session -d -s "$s" -c "$PWD" && tmux set-option -t "=$s:" status off >/dev/null 2>&1; fi; exec tmux -u attach-session -t "=$s"` {
+	// Attaching to a session that exists changes nothing about it; one that doesn't is made in
+	// the home folder, and outlives this connection (lingering turned on where it's off).
+	keep := bootstrap.KeepSessions + " "
+	if got := attachScript("main", AttachOptions{}); got != `s='main'; cd "$HOME"; if ! tmux has-session -t "=$s" 2>/dev/null; then `+keep+`tmux new-session -d -s "$s" -c "$PWD" && tmux set-option -t "=$s:" status off >/dev/null 2>&1; fi; exec tmux -u attach-session -t "=$s"` {
 		t.Errorf("plain attach: %q", got)
 	}
 	shell := attachScript("shell-ab12", AttachOptions{Dir: "~/code/my api"})
@@ -22,7 +26,7 @@ func TestAttachScript(t *testing.T) {
 		t.Errorf("shell script starts claude:\n%s", shell)
 	}
 	claude := attachScript("claude-api", AttachOptions{Dir: "/srv/api", Claude: true})
-	for _, want := range []string{`cd '/srv/api'`, `line='claude'; tmux new-session`, `if [ -n "$gone" ]; then tmux send-keys -t "=$s:" "# skybuild: $gone is not there any more, so nothing was started" Enter; else tmux send-keys -t "=$s:" "$line" Enter; fi`, "trust this folder", `& fi; exec tmux -u attach-session`} {
+	for _, want := range []string{`cd '/srv/api'`, `line='claude'; ` + keep + `tmux new-session`, `if [ -n "$gone" ]; then tmux send-keys -t "=$s:" "# skybuild: $gone is not there any more, so nothing was started" Enter; else tmux send-keys -t "=$s:" "$line" Enter; fi`, "trust this folder", `& fi; exec tmux -u attach-session`} {
 		if !strings.Contains(claude, want) {
 			t.Errorf("claude script misses %q:\n%s", want, claude)
 		}
@@ -36,7 +40,7 @@ func TestAttachScript(t *testing.T) {
 		}
 	}
 	latest := attachScript("claude-api", AttachOptions{Dir: "/srv/api", Resume: "continue"})
-	if !strings.Contains(latest, `line='claude --continue'; tmux new-session`) || strings.Contains(latest, "--resume") {
+	if !strings.Contains(latest, `line='claude --continue'; `+keep+`tmux new-session`) || strings.Contains(latest, "--resume") {
 		t.Errorf("continue script:\n%s", latest)
 	}
 	if bad := attachScript("x", AttachOptions{Resume: "$(rm -rf ~); x"}); strings.Contains(bad, "rm -rf") || !strings.Contains(bad, `line='claude --continue'`) {
@@ -52,7 +56,7 @@ func TestAttachScript(t *testing.T) {
 	}
 	// A session last seen after tmux started was ended on purpose: it is not made again.
 	seen := attachScript("work", AttachOptions{Dir: "/srv", Seen: 1791000120})
-	if !strings.Contains(seen, `then st=$(tmux display-message -p '#{start_time}' 2>/dev/null); if [ -n "$st" ] && [ "$st" -lt 1791000000 ]; then echo '[gone]'; exit 0; fi; tmux new-session -d`) {
+	if !strings.Contains(seen, `then st=$(tmux display-message -p '#{start_time}' 2>/dev/null); if [ -n "$st" ] && [ "$st" -lt 1791000000 ]; then echo '[gone]'; exit 0; fi; `+keep+`tmux new-session -d`) {
 		t.Errorf("seen: %s", seen)
 	}
 	// A recipe: Claude starts with a first message (through a file, so quotes and newlines are
@@ -75,7 +79,7 @@ func TestAttachScript(t *testing.T) {
 		}
 	}
 	cmd := attachScript("shell-ab12", AttachOptions{Dir: "/srv/api", Run: "npm run dev\nrm -rf /"})
-	if !strings.Contains(cmd, `line='npm run dev'; tmux new-session`) || !strings.Contains(cmd, `else tmux send-keys -t "=$s:" "$line" Enter; fi; fi; exec tmux -u attach`) || strings.Contains(cmd, "rm -rf") {
+	if !strings.Contains(cmd, `line='npm run dev'; `+keep+`tmux new-session`) || !strings.Contains(cmd, `else tmux send-keys -t "=$s:" "$line" Enter; fi; fi; exec tmux -u attach`) || strings.Contains(cmd, "rm -rf") {
 		t.Errorf("run script:\n%s", cmd)
 	}
 	// On this computer tmux is a shell function, which exec would bypass.

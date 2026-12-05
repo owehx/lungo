@@ -26,7 +26,7 @@ import (
 )
 
 func setupCommands() []*cobra.Command {
-	return []*cobra.Command{accountsCmd(), loginCmd(), tailscaleCmd(), agentCmd(), configCmd(), doctorCmd(), appCmd()}
+	return []*cobra.Command{accountsCmd(), loginCmd(), loginsCmd(), tailscaleCmd(), agentCmd(), configCmd(), doctorCmd(), appCmd()}
 }
 
 // ---------- accounts / login ----------

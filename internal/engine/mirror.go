@@ -79,6 +79,9 @@ func NoteMove(res MoveResult) error {
 	if res.From == res.To || res.FromDir == "" || res.ToDir == "" {
 		return nil
 	}
+	if _, _, ok := SyncedPlace(res.From, res.To, res.FromDir); ok {
+		return nil // a synced folder is the same on both sides already
+	}
 	return UpdateMirrors(func(list []Mirror) []Mirror {
 		local := ""
 		out := list[:0]

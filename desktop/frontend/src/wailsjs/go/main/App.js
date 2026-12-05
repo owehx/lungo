@@ -22,6 +22,18 @@ export function AddMachine(arg1) {
   return window['go']['main']['App']['AddMachine'](arg1);
 }
 
+export function AddSyncedFolder(arg1, arg2) {
+  return window['go']['main']['App']['AddSyncedFolder'](arg1, arg2);
+}
+
+export function AdoptSessions() {
+  return window['go']['main']['App']['AdoptSessions']();
+}
+
+export function AgentLogins() {
+  return window['go']['main']['App']['AgentLogins']();
+}
+
 export function AgentVersions(arg1) {
   return window['go']['main']['App']['AgentVersions'](arg1);
 }
@@ -48,6 +60,10 @@ export function CheckClaudeAccounts() {
 
 export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
+}
+
+export function CheckLogins() {
+  return window['go']['main']['App']['CheckLogins']();
 }
 
 export function ClaudeAccountToken(arg1) {
@@ -218,6 +234,22 @@ export function Login(arg1) {
   return window['go']['main']['App']['Login'](arg1);
 }
 
+export function LoginCommand(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LoginCommand'](arg1, arg2, arg3);
+}
+
+export function Logins() {
+  return window['go']['main']['App']['Logins']();
+}
+
+export function LoginsChecked() {
+  return window['go']['main']['App']['LoginsChecked']();
+}
+
+export function LoginsContext() {
+  return window['go']['main']['App']['LoginsContext']();
+}
+
 export function MachineHealth() {
   return window['go']['main']['App']['MachineHealth']();
 }
@@ -316,6 +348,10 @@ export function PaneGit(arg1, arg2) {
 
 export function PaneIntent(arg1) {
   return window['go']['main']['App']['PaneIntent'](arg1);
+}
+
+export function PanesAnswer(arg1, arg2) {
+  return window['go']['main']['App']['PanesAnswer'](arg1, arg2);
 }
 
 export function PeekFile(arg1, arg2) {
@@ -418,6 +454,14 @@ export function RemoveLink(arg1) {
   return window['go']['main']['App']['RemoveLink'](arg1);
 }
 
+export function RemoveLogin(arg1, arg2) {
+  return window['go']['main']['App']['RemoveLogin'](arg1, arg2);
+}
+
+export function RemoveSyncedFolder(arg1) {
+  return window['go']['main']['App']['RemoveSyncedFolder'](arg1);
+}
+
 export function RenameClaudeAccount(arg1, arg2) {
   return window['go']['main']['App']['RenameClaudeAccount'](arg1, arg2);
 }
@@ -494,6 +538,10 @@ export function Sessions() {
   return window['go']['main']['App']['Sessions']();
 }
 
+export function SessionsClosed(arg1) {
+  return window['go']['main']['App']['SessionsClosed'](arg1);
+}
+
 export function SetAPIKey(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SetAPIKey'](arg1, arg2, arg3, arg4);
 }
@@ -504,6 +552,10 @@ export function SetAPIKeyMachines(arg1, arg2) {
 
 export function SetAPIKeySync(arg1, arg2) {
   return window['go']['main']['App']['SetAPIKeySync'](arg1, arg2);
+}
+
+export function SetAgentLogins(arg1) {
+  return window['go']['main']['App']['SetAgentLogins'](arg1);
 }
 
 export function SetAppIcon(arg1) {
@@ -548,6 +600,10 @@ export function SetIdle(arg1, arg2) {
 
 export function SetLinkWatch(arg1, arg2) {
   return window['go']['main']['App']['SetLinkWatch'](arg1, arg2);
+}
+
+export function SetLoginNote(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetLoginNote'](arg1, arg2, arg3, arg4);
 }
 
 export function SetOpenAtLogin(arg1) {
@@ -602,6 +658,10 @@ export function SyncMachines(arg1, arg2) {
   return window['go']['main']['App']['SyncMachines'](arg1, arg2);
 }
 
+export function SyncedFolders() {
+  return window['go']['main']['App']['SyncedFolders']();
+}
+
 export function TailscaleStatus() {
   return window['go']['main']['App']['TailscaleStatus']();
 }
@@ -638,6 +698,10 @@ export function UseClaudeAccount(arg1) {
   return window['go']['main']['App']['UseClaudeAccount'](arg1);
 }
 
+export function UseLogin(arg1, arg2) {
+  return window['go']['main']['App']['UseLogin'](arg1, arg2);
+}
+
 export function WatchedLinks() {
   return window['go']['main']['App']['WatchedLinks']();
 }
@@ -650,8 +714,8 @@ export function WindowLayout() {
   return window['go']['main']['App']['WindowLayout']();
 }
 
-export function WindowSessions(arg1) {
-  return window['go']['main']['App']['WindowSessions'](arg1);
+export function WindowSessions(arg1, arg2) {
+  return window['go']['main']['App']['WindowSessions'](arg1, arg2);
 }
 
 export function WindowsCleared(arg1) {

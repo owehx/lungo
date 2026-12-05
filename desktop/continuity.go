@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -144,7 +145,7 @@ func loginItem() (path, content string, err error) {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		bundle, ok := appBundle()
+		bundle, ok := loginBundle()
 		if !ok {
 			return "", "", errors.New("only the installed app can open at login")
 		}
@@ -222,8 +223,21 @@ func (a *App) OpenAtLogin() bool {
 	return err == nil
 }
 
-// SetOpenAtLogin turns opening at login on or off.
+// SetOpenAtLogin turns opening at login on or off, as you chose: Lungo doesn't turn it on
+// by itself after that (openAtLoginByDefault).
 func (a *App) SetOpenAtLogin(on bool) error {
+	if err := setLoginItem(on); err != nil {
+		return err
+	}
+	choice := "off"
+	if on {
+		choice = "on"
+	}
+	_, _ = writePrefs(map[string]string{loginChoiceKey: choice})
+	return nil
+}
+
+func setLoginItem(on bool) error {
 	if runtime.GOOS == "windows" {
 		_ = exec.Command("reg", "delete", winRun, "/v", winRunLegacy, "/f").Run()
 		if !on {
@@ -250,4 +264,102 @@ func (a *App) SetOpenAtLogin(on bool) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+// ---------- open at login, by default ----------
+//
+// After a restart everything comes back by itself only if Lungo opens: the folders kept in
+// sync with machines, the clipboard and lungo-control that go with them (wsync.go), and the
+// panes. So the installed app turns opening at login on, once, as soon as there is something
+// to come back to (a synced folder or a machine), and says so; what you choose in Settings
+// after that stands (prefs keep it).
+//
+// There is no LaunchAgent running `sky ws run` for when Lungo isn't open: macOS doesn't let a
+// bare program that launchd starts read ~/Documents, ~/Desktop or ~/Downloads (it is denied
+// without a prompt, and an ad-hoc signed sky is a new program to privacy with every build;
+// see stableBinary in cmd/sky), and synced folders live there. That is why the sync ran in
+// Lungo's tmux server before, which dies with a restart. The login item starts Lungo.app
+// through LaunchServices (`open -a`), so the sync runs under the app's own grant. Quitting
+// Lungo stops the sync, as it stops everything else the app does; `sky ws run` in a terminal
+// still keeps pairs in sync by hand (a lock per pair lets one process at a time do it).
+
+// loginChoiceKey, in prefs: "on" or "off" as you chose, "auto" when Lungo turned it on.
+const loginChoiceKey = "lungo.openAtLogin"
+
+// loginBundle is the app bundle the login item opens (tests put their own in).
+var loginBundle = appBundle
+
+// installedBundle is this app's bundle when it is the installed copy: a development build
+// must not open at login, nor take the login item over.
+func installedBundle() (string, bool) {
+	b, ok := loginBundle()
+	if !ok || !(strings.HasPrefix(b, "/Applications/") || strings.HasPrefix(b, filepath.Join(paths.Home(), "Applications")+"/")) {
+		return "", false
+	}
+	return b, true
+}
+
+var loginDecided atomic.Bool
+
+// openAtLoginByDefault is loginByDefault from the window that keeps folders in sync; the
+// page says so when it turned opening at login on.
+func (a *App) openAtLoginByDefault() {
+	if loginDecided.Load() || os.Getenv("SKY_HEADLESS") != "" {
+		return
+	}
+	on, decided := loginByDefault(func() bool {
+		if list, _ := engine.SyncedFolders(); len(list) > 0 {
+			return true
+		}
+		ms, _ := a.eng.Machines()
+		return len(ms) > 0
+	})
+	loginDecided.Store(decided)
+	if on {
+		wruntime.EventsEmit(a.ctx, "open-at-login", true)
+	}
+}
+
+// loginByDefault turns opening at login on unless that was decided already (by you, or by
+// this before), once hasWork says there is something to come back to. on: it turned it on
+// now; decided: nothing more to do.
+func loginByDefault(hasWork func() bool) (on, decided bool) {
+	if runtime.GOOS != "darwin" {
+		return false, true // elsewhere it stays as you set it
+	}
+	if readPrefs()[loginChoiceKey] != "" {
+		return false, true
+	}
+	if _, ok := installedBundle(); !ok {
+		return false, true
+	}
+	path, _, err := loginItem()
+	if err != nil {
+		return false, true
+	}
+	if _, err := os.Stat(path); err == nil { // on already, from before
+		_, _ = writePrefs(map[string]string{loginChoiceKey: "on"})
+		return false, true
+	}
+	if !hasWork() {
+		return false, false // asked again later
+	}
+	if err := setLoginItem(true); err != nil {
+		noteErr("open at login: %v", err)
+		return false, false
+	}
+	_, _ = writePrefs(map[string]string{loginChoiceKey: "auto"})
+	return true, true
+}
+
+// ---------- conversations that went on somewhere else ----------
+
+// ConversationElsewhere says whether opening a session on this computer the way o asks would
+// resume a conversation that is running on a machine, or went on there after it stopped here
+// (opening it fails then, see engine.LocalResumeElsewhere), and where it is: the page shows the
+// pane there instead. Nil: it is resumed here as usual.
+func (a *App) ConversationElsewhere(session string, o engine.AttachOptions) *engine.Elsewhere {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	return a.eng.LocalResumeElsewhere(ctx, session, o)
 }

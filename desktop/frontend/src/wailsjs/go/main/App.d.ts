@@ -3,6 +3,7 @@
 import {engine} from '../models';
 import {main} from '../models';
 import {model} from '../models';
+import {logins} from '../models';
 import {syncer} from '../models';
 import {collab} from '../models';
 import {term} from '../models';
@@ -18,6 +19,12 @@ export function AddLink(arg1:model.Link):Promise<model.Link>;
 
 export function AddMachine(arg1:engine.AddSpec):Promise<string>;
 
+export function AddSyncedFolder(arg1:string,arg2:string):Promise<engine.SyncedFolder>;
+
+export function AdoptSessions():Promise<Array<engine.Session>>;
+
+export function AgentLogins():Promise<boolean>;
+
 export function AgentVersions(arg1:string):Promise<Array<engine.AgentVersion>>;
 
 export function AgentsOn(arg1:string):Promise<Array<string>>;
@@ -31,6 +38,8 @@ export function Catalog(arg1:string):Promise<main.Catalog>;
 export function CheckClaudeAccounts():Promise<string>;
 
 export function CheckForUpdates():Promise<main.UpdateInfo>;
+
+export function CheckLogins():Promise<Array<logins.Tool>>;
 
 export function ClaudeAccountToken(arg1:string):Promise<string>;
 
@@ -116,6 +125,14 @@ export function LocalTmux():Promise<main.LocalTmuxInfo>;
 
 export function Login(arg1:string):Promise<string>;
 
+export function LoginCommand(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function Logins():Promise<Array<logins.Tool>>;
+
+export function LoginsChecked():Promise<number>;
+
+export function LoginsContext():Promise<main.LoginsContext>;
+
 export function MachineHealth():Promise<main.HealthView>;
 
 export function Machines():Promise<Array<main.MachineView>>;
@@ -165,6 +182,8 @@ export function OtherSync(arg1:string):Promise<string>;
 export function PaneGit(arg1:string,arg2:string):Promise<engine.GitInfo>;
 
 export function PaneIntent(arg1:string):Promise<boolean>;
+
+export function PanesAnswer(arg1:string,arg2:string):Promise<void>;
 
 export function PeekFile(arg1:string,arg2:engine.RemoteFile):Promise<main.PeekView>;
 
@@ -216,6 +235,10 @@ export function RemoveFromShare(arg1:string,arg2:string):Promise<void>;
 
 export function RemoveLink(arg1:string):Promise<void>;
 
+export function RemoveLogin(arg1:string,arg2:string):Promise<void>;
+
+export function RemoveSyncedFolder(arg1:string):Promise<void>;
+
 export function RenameClaudeAccount(arg1:string,arg2:string):Promise<void>;
 
 export function ResizeMachine(arg1:string,arg2:string):Promise<string>;
@@ -254,11 +277,15 @@ export function SessionPorts(arg1:string):Promise<Record<string, Array<model.Por
 
 export function Sessions():Promise<main.SessionsView>;
 
+export function SessionsClosed(arg1:Array<main.SessionRef>):Promise<void>;
+
 export function SetAPIKey(arg1:string,arg2:string,arg3:string,arg4:Array<string>):Promise<string>;
 
 export function SetAPIKeyMachines(arg1:string,arg2:Array<string>):Promise<string>;
 
 export function SetAPIKeySync(arg1:string,arg2:boolean):Promise<string>;
+
+export function SetAgentLogins(arg1:boolean):Promise<void>;
 
 export function SetAppIcon(arg1:string):Promise<void>;
 
@@ -281,6 +308,8 @@ export function SetClaudeToken(arg1:string):Promise<void>;
 export function SetIdle(arg1:string,arg2:number):Promise<string>;
 
 export function SetLinkWatch(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetLoginNote(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
 export function SetOpenAtLogin(arg1:boolean):Promise<void>;
 
@@ -308,6 +337,8 @@ export function StopSharing(arg1:string):Promise<void>;
 
 export function SyncMachines(arg1:Array<string>,arg2:Array<string>):Promise<string>;
 
+export function SyncedFolders():Promise<Array<engine.SyncedStatus>>;
+
 export function TailscaleStatus():Promise<engine.TailscaleInfo>;
 
 export function TakeOverSync(arg1:string):Promise<string>;
@@ -326,12 +357,14 @@ export function UpdateInfo():Promise<main.UpdateInfo>;
 
 export function UseClaudeAccount(arg1:string):Promise<string>;
 
+export function UseLogin(arg1:string,arg2:string):Promise<void>;
+
 export function WatchedLinks():Promise<Array<string>>;
 
 export function WindowInfo():Promise<main.WindowInfo>;
 
 export function WindowLayout():Promise<string>;
 
-export function WindowSessions(arg1:Array<string>):Promise<void>;
+export function WindowSessions(arg1:Array<string>,arg2:Array<string>):Promise<void>;
 
 export function WindowsCleared(arg1:Array<string>):Promise<void>;

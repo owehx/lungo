@@ -282,6 +282,9 @@ func (x *run) localMCP() map[string]any {
 		if contains(x.settings.SkipMCP, name) {
 			continue
 		}
+		if name == "lungo" || name == "crema" || name == "lungo-control" {
+			continue // set up on each machine by what serves them (they reach the Mac through a tunnel)
+		}
 		if c, ok := cfg.(map[string]any); ok {
 			if u, _ := c["url"].(string); u != "" {
 				if pu, err := url.Parse(u); err == nil {

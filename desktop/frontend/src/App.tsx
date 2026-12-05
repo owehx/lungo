@@ -34,6 +34,7 @@ import {
 } from "./lib/store";
 import { isNativeWebview } from "./lib/util";
 import { askJoin, watchShares } from "./lib/collab";
+import { wirePaneTools } from "./lib/agentpanes";
 import { JoinHost } from "./components/Share";
 import { Sidebar } from "./components/Sidebar";
 import { Palette } from "./components/Palette";
@@ -221,7 +222,7 @@ function browserShortcut(e: KeyboardEvent): [string, ...unknown[]] | null {
   const k = e.key.toLowerCase();
   if (e.altKey) {
     if (arrows[k]) return ["focus", arrows[k]];
-    const n = /^Digit([1-7])$/.exec(e.code);
+    const n = /^Digit([1-8])$/.exec(e.code);
     return n ? ["view", viewOrder[parseInt(n[1]) - 1]] : null;
   }
   if (e.shiftKey) {
@@ -272,6 +273,8 @@ export function App() {
   useEffect(() => {
     wireEvents();
     watchShares();
+    // Agents' requests for this window's panes (lungo-control's pane tools).
+    wirePaneTools();
     api
       .info()
       .then((info) => {

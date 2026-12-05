@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -110,10 +111,34 @@ func (t Target) TunnelOptions() []string {
 }
 
 // TerminalOptions are for interactive terminals: their own connection each, so many open
-// panes never run into the server's limit on sessions per connection.
+// panes never run into the server's limit on sessions per connection. Keystrokes go out as
+// they are typed (see KeystrokeTiming).
 func (t Target) TerminalOptions() []string {
-	return append(t.options(false, false), "-o", "ControlMaster=no", "-o", "ControlPath=none")
+	o := append(t.options(false, false), "-o", "ControlMaster=no", "-o", "ControlPath=none")
+	if KeystrokeTimingKnown() {
+		o = append(o, "-o", "ObscureKeystrokeTiming=no")
+	}
+	return o
 }
+
+// Since OpenSSH 9.5, ssh holds each keystroke of an interactive session back by up to 20 ms
+// and sends chaff in between (ObscureKeystrokeTiming), so the gaps between keys don't show
+// what is typed. Typing into a machine pays that on every key: measured to heaven over Wi-Fi,
+// echo median 30–34 ms with it, 24–25 ms (the ping time) without. Panes turn it off.
+var keystrokeTiming = sync.OnceValue(func() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		return false
+	}
+	// -G prints the settings without connecting; an option this ssh doesn't know fails it.
+	return exec.Command(ssh, "-F", "/dev/null", "-G", "-o", "ObscureKeystrokeTiming=no", "sky-check").Run() == nil
+})
+
+// KeystrokeTimingKnown says whether this computer's ssh has ObscureKeystrokeTiming.
+func KeystrokeTimingKnown() bool { return keystrokeTiming() }
 
 // BulkOptions are for sending files: their own connection. Through the shared one a stream
 // of files crawls next to the panes' traffic (measured 1.2–1.6 MB/s shared, ~10 MB/s alone).

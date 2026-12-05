@@ -972,6 +972,9 @@ export namespace engine {
 	    scrollKey?: boolean;
 	    agent?: string;
 	    stale?: boolean;
+	    limit?: string;
+	    // Go type: time
+	    limitAt: any;
 	
 	    static createFrom(source: any = {}) {
 	        return new Session(source);
@@ -1003,6 +1006,8 @@ export namespace engine {
 	        this.scrollKey = source["scrollKey"];
 	        this.agent = source["agent"];
 	        this.stale = source["stale"];
+	        this.limit = source["limit"];
+	        this.limitAt = this.convertValues(source["limitAt"], null);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1044,6 +1049,88 @@ export namespace engine {
 	        this.prompt = source["prompt"];
 	        this.agent = source["agent"];
 	    }
+	}
+	export class SyncedFolder {
+	    id: string;
+	    machine: string;
+	    local: string;
+	    remote: string;
+	    // Go type: time
+	    created: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncedFolder(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.machine = source["machine"];
+	        this.local = source["local"];
+	        this.remote = source["remote"];
+	        this.created = this.convertValues(source["created"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SyncedStatus {
+	    id: string;
+	    machine: string;
+	    local: string;
+	    remote: string;
+	    // Go type: time
+	    created: any;
+	    running: boolean;
+	    status: wsync.Status;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncedStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.machine = source["machine"];
+	        this.local = source["local"];
+	        this.remote = source["remote"];
+	        this.created = this.convertValues(source["created"], null);
+	        this.running = source["running"];
+	        this.status = this.convertValues(source["status"], wsync.Status);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class TailscaleInfo {
 	    installed: boolean;
@@ -1132,6 +1219,109 @@ export namespace folders {
 	        this.lean = source["lean"];
 	        this.dryRun = source["dryRun"];
 	    }
+	}
+
+}
+
+export namespace logins {
+	
+	export class Account {
+	    id: string;
+	    name: string;
+	    detail?: string;
+	    kind?: string;
+	    active: boolean;
+	    state?: string;
+	    problem?: string;
+	    checked?: number;
+	    use: string;
+	    relogin?: string;
+	    saved?: string;
+	    label?: string;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Account(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.detail = source["detail"];
+	        this.kind = source["kind"];
+	        this.active = source["active"];
+	        this.state = source["state"];
+	        this.problem = source["problem"];
+	        this.checked = source["checked"];
+	        this.use = source["use"];
+	        this.relogin = source["relogin"];
+	        this.saved = source["saved"];
+	        this.label = source["label"];
+	        this.note = source["note"];
+	    }
+	}
+	export class Tool {
+	    id: string;
+	    label: string;
+	    icon: string;
+	    cli: string;
+	    installed: boolean;
+	    accounts: Account[];
+	    where: string;
+	    canSwitch: boolean;
+	    canRemove: boolean;
+	    add?: string;
+	    addName?: string;
+	    get?: string;
+	    switch?: string;
+	    cloud?: boolean;
+	    quiet?: boolean;
+	    multi: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Tool(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.icon = source["icon"];
+	        this.cli = source["cli"];
+	        this.installed = source["installed"];
+	        this.accounts = this.convertValues(source["accounts"], Account);
+	        this.where = source["where"];
+	        this.canSwitch = source["canSwitch"];
+	        this.canRemove = source["canRemove"];
+	        this.add = source["add"];
+	        this.addName = source["addName"];
+	        this.get = source["get"];
+	        this.switch = source["switch"];
+	        this.cloud = source["cloud"];
+	        this.quiet = source["quiet"];
+	        this.multi = source["multi"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -1480,6 +1670,22 @@ export namespace main {
 	        this.how = source["how"];
 	    }
 	}
+	export class LoginsContext {
+	    text: string;
+	    path: string;
+	    on: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LoginsContext(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.path = source["path"];
+	        this.on = source["on"];
+	    }
+	}
 	export class MachineView {
 	    machine?: model.Machine;
 	    providerLabel: string;
@@ -1657,6 +1863,22 @@ export namespace main {
 	        this.password = source["password"];
 	    }
 	}
+	export class SessionRef {
+	    machine: string;
+	    session: string;
+	    created?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SessionRef(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.machine = source["machine"];
+	        this.session = source["session"];
+	        this.created = source["created"];
+	    }
+	}
 	export class SessionsView {
 	    sessions: engine.Session[];
 	    errors: Record<string, string>;
@@ -1813,28 +2035,6 @@ export namespace main {
 	        this.count = source["count"];
 	        this.headless = source["headless"];
 	        this.forgotten = source["forgotten"];
-	    }
-	}
-	export class frame {
-	    x: number;
-	    y: number;
-	    w: number;
-	    h: number;
-	    maximised?: boolean;
-	    fullscreen?: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new frame(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.x = source["x"];
-	        this.y = source["y"];
-	        this.w = source["w"];
-	        this.h = source["h"];
-	        this.maximised = source["maximised"];
-	        this.fullscreen = source["fullscreen"];
 	    }
 	}
 
@@ -2281,6 +2481,56 @@ export namespace term {
 	        this.command = source["command"];
 	        this.claude = source["claude"];
 	    }
+	}
+
+}
+
+export namespace wsync {
+	
+	export class Status {
+	    state: string;
+	    step?: string;
+	    error?: string;
+	    // Go type: time
+	    synced: any;
+	    up: number;
+	    down: number;
+	    files: number;
+	    conflicts?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.step = source["step"];
+	        this.error = source["error"];
+	        this.synced = this.convertValues(source["synced"], null);
+	        this.up = source["up"];
+	        this.down = source["down"];
+	        this.files = source["files"];
+	        this.conflicts = source["conflicts"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

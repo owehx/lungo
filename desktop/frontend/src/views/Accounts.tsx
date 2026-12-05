@@ -1,15 +1,16 @@
-// Accounts: everything machines sign in with, as plain rows. Claude accounts (with usage and
-// switching), clouds, the tailnet, API keys and CLI logins, plus one "Connect" picker that
-// adds any of them.
-import { useEffect, useMemo, useState } from "react";
-import { FolderOpen, KeyRound, Plus, RefreshCw, Search, SquareTerminal } from "lucide-react";
-import { api, errText, type APIProvider, type Credential, type ProviderStatus, type TailscaleInfo } from "../lib/api";
+// Accounts: everything you and your machines sign in with, as plain rows. Claude accounts
+// (with usage and switching), every CLI login (clouds among them), API keys and the tailnet,
+// plus one "Connect" picker that adds any of them.
+import { useEffect, useState } from "react";
+import { FolderOpen, KeyRound, Plus, Search, SquareTerminal } from "lucide-react";
+import { api, errText, type APIProvider, type LoginTool, type ProviderStatus, type TailscaleInfo } from "../lib/api";
 import { getState, runOp, setState, toast, useStore, waitOp } from "../lib/store";
 import { cx } from "../lib/util";
-import { Button, CopyField, Field, Input, Modal, ModalHeader, Page, Spinner, GROUP, GROUP_ROW } from "../components/ui";
+import { Button, CopyField, Field, Input, Modal, ModalHeader, Page, GROUP, GROUP_ROW } from "../components/ui";
 import { BrandIcon, isBrand, ProviderIcon } from "../components/Brand";
 import { AddClaudeAccount, ClaudeAccountsSection } from "../components/ClaudeAccounts";
 import { KeysSection } from "./Keys";
+import { CliLoginsSection, runLogin } from "../components/CliLogins";
 
 const cloudNames: Record<string, string> = { gcp: "Google Cloud", aws: "Amazon Web Services", azure: "Microsoft Azure" };
 const firstURL = (s?: string) => s?.match(/https?:\/\/\S+/)?.[0];
@@ -51,30 +52,20 @@ function Row({ icon, title, detail, status, action, onClick }: { icon: React.Rea
 
 export function AccountsView() {
   const info = useStore((s) => s.info);
-  const [statuses, setStatuses] = useState<ProviderStatus[] | null>(null);
+  const [statuses, setStatuses] = useState<ProviderStatus[]>([]);
   const [ts, setTs] = useState<TailscaleInfo | null>(null);
-  const [creds, setCreds] = useState<Credential[] | null>(null);
-  const [checking, setChecking] = useState(false);
   const [picker, setPicker] = useState(false);
   const [addClaude, setAddClaude] = useState(false);
   const [tsOpen, setTsOpen] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
 
-  const load = async (force = false) => {
-    setChecking(true);
-    try {
-      const [s, t] = await Promise.all([api.providerStatuses(force), api.tailscale()]);
-      setStatuses(s);
-      setTs(t);
-    } finally {
-      setChecking(false);
-    }
-  };
   useEffect(() => {
-    load();
-    api.credentials().then((c) => setCreds(c ?? [])).catch(() => setCreds([]));
+    api.tailscale().then(setTs).catch(() => {});
     if (getState().keys === null) api.apiKeys().then((k) => setState({ keys: k ?? [] })).catch(() => setState({ keys: [] }));
   }, []);
+  // Only the picker says whether each cloud is connected; it asks when it opens.
+  useEffect(() => {
+    if (picker) api.providerStatuses(false).then((s) => setStatuses(s ?? [])).catch(() => {});
+  }, [picker]);
 
   const connectCloud = async (p: ProviderStatus) => {
     if (!p.installed) {
@@ -82,70 +73,25 @@ export function AccountsView() {
       if (url) api.openURL(url);
       return;
     }
-    setBusy(p.id);
-    try {
-      await waitOp(await runOp(api.login(p.id)));
-      await load(true);
-    } finally {
-      setBusy(null);
-    }
+    await waitOp(await runOp(api.login(p.id)));
   };
-
-  const tools = useMemo(() => {
-    const m = new Map<string, Credential>();
-    for (const c of creds ?? []) if (c.present && !c.skipped && !m.has(c.label)) m.set(c.label, c);
-    return [...m.values()];
-  }, [creds]);
 
   return (
     <Page
       title="Accounts"
-      subtitle="Everything your machines sign in with."
+      subtitle="Everything you and your machines sign in with."
       actions={
-        <>
-          <Button variant="ghost" icon={<RefreshCw size={13} className={checking ? "spin" : ""} />} onClick={() => load(true)}>
-            Recheck
-          </Button>
-          <Button variant="primary" icon={<Plus size={13} />} onClick={() => setPicker(true)}>
-            Connect
-          </Button>
-        </>
+        <Button variant="primary" icon={<Plus size={13} />} onClick={() => setPicker(true)}>
+          Connect
+        </Button>
       }
     >
       <div className="mx-auto flex max-w-[940px] flex-col gap-7 px-6 py-6">
         <ClaudeAccountsSection />
 
-        <section>
-          <SectionTitle>Clouds</SectionTitle>
-          <div className={GROUP}>
-            {(statuses ?? [null, null, null]).map((p, i) =>
-              !p ? (
-                <div key={i} className={cx(GROUP_ROW, "flex h-[62px] items-center justify-center")}>
-                  <Spinner size={13} />
-                </div>
-              ) : (
-                <Row
-                  key={p.id}
-                  icon={<ProviderIcon provider={p.id} size={19} />}
-                  title={cloudNames[p.id] ?? p.label}
-                  detail={
-                    p.loggedIn
-                      ? `${p.identity} · ${p.accounts.length} ${p.id === "gcp" ? "project" : p.id === "aws" ? "profile" : "subscription"}${p.accounts.length === 1 ? "" : "s"}`
-                      : p.installed
-                        ? "Signed out. Connecting opens the sign-in in your browser."
-                        : `Needs the ${p.cli} command-line tool on this computer`
-                  }
-                  status={p.loggedIn ? <StatusPill tone="ok">Connected</StatusPill> : p.installed ? <StatusPill tone="warn">Signed out</StatusPill> : <StatusPill tone="off">Not set up</StatusPill>}
-                  action={
-                    <Button size="xs" variant={p.loggedIn ? "ghost" : "outline"} loading={busy === p.id} onClick={() => connectCloud(p)}>
-                      {p.loggedIn ? "Sign in again" : p.installed ? "Connect" : "Get the CLI"}
-                    </Button>
-                  }
-                />
-              ),
-            )}
-          </div>
-        </section>
+        <CliLoginsSection />
+
+        <KeysSection />
 
         <section>
           <SectionTitle>Network</SectionTitle>
@@ -164,7 +110,7 @@ export function AccountsView() {
               }
               status={!ts ? null : ts.connected ? <StatusPill tone="ok">Connected</StatusPill> : ts.installed ? <StatusPill tone="warn">Off</StatusPill> : <StatusPill tone="off">Not set up</StatusPill>}
               action={
-                ts?.installed ? (
+                !ts ? null : ts.installed ? (
                   <Button size="xs" variant="ghost" onClick={() => setTsOpen(true)}>
                     {ts.hasAuthKey ? "Auth key saved" : "Add auth key"}
                   </Button>
@@ -175,33 +121,6 @@ export function AccountsView() {
                 )
               }
             />
-          </div>
-        </section>
-
-        <KeysSection />
-
-        <section>
-          <SectionTitle>Logins</SectionTitle>
-          <div className={GROUP}>
-            <div className={cx(GROUP_ROW, "flex items-start gap-3.5 py-3")}>
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-[color-mix(in_srgb,var(--fg)_6%,transparent)]">
-                <SquareTerminal size={16} className="text-info" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-fg">CLI logins</div>
-                <div className="mb-2 text-[11.5px] text-subtle">
-                  {creds === null ? "Checking…" : `${tools.length + 2} found on this computer. Sync copies them to machines; choose which on the Sync page.`}
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {[{ label: "GitHub", icon: "github", path: "gh" }, { label: "Git", icon: "git", path: ".gitconfig" }, ...tools].map((c) => (
-                    <span key={c.label} title={c.path === "gh" ? "every gh account" : `~/${c.path}`} className="inline-flex h-[24px] items-center gap-1.5 rounded-md bg-panel px-2 text-[11.5px] text-muted">
-                      {isBrand(c.icon) ? <BrandIcon name={c.icon} size={12} className="text-fg" /> : <KeyRound size={11} className="text-subtle" />}
-                      {c.label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -217,11 +136,11 @@ export function AccountsView() {
 
       {picker && (
         <ConnectPicker
-          statuses={statuses ?? []}
+          statuses={statuses}
           onClose={() => setPicker(false)}
           onClaude={() => setAddClaude(true)}
           onCloud={(id) => {
-            const p = statuses?.find((s) => s.id === id);
+            const p = statuses.find((s) => s.id === id);
             if (p) connectCloud(p);
           }}
           onTailscale={() => setTsOpen(true)}
@@ -236,9 +155,11 @@ export function AccountsView() {
 /** One place to add anything: a Claude account, a cloud, the tailnet, or an API key. */
 function ConnectPicker({ statuses, onClose, onClaude, onCloud, onTailscale }: { statuses: ProviderStatus[]; onClose: () => void; onClaude: () => void; onCloud: (id: string) => void; onTailscale: () => void }) {
   const [providers, setProviders] = useState<APIProvider[]>([]);
+  const [tools, setTools] = useState<LoginTool[]>([]);
   const [q, setQ] = useState("");
   useEffect(() => {
     api.apiProviders().then((p) => setProviders(p ?? [])).catch(() => {});
+    api.logins().then((t) => setTools(t ?? [])).catch(() => {});
   }, []);
   type Item = { key: string; label: string; hint: string; icon: React.ReactNode; group: string; run: () => void };
   const pick = (run: () => void) => () => {
@@ -256,6 +177,16 @@ function ConnectPicker({ statuses, onClose, onClaude, onCloud, onTailscale }: { 
       run: pick(() => onCloud(id)),
     })),
     { key: "tailscale", label: "Tailscale auth key", hint: "Machines join on their own", icon: <BrandIcon name="tailscale" size={17} className="text-fg" />, group: "Accounts", run: pick(onTailscale) },
+    ...tools
+      .filter((t) => t.add && t.installed && !t.cloud)
+      .map((t) => ({
+        key: `login-${t.id}`,
+        label: t.label,
+        hint: t.accounts.length ? `${t.accounts.length} signed in · add one` : `Sign in with ${t.cli}`,
+        icon: isBrand(t.icon) ? <BrandIcon name={t.icon} size={17} className="text-fg" /> : <SquareTerminal size={15} className="text-subtle" />,
+        group: "CLI logins",
+        run: pick(() => runLogin(t)),
+      })),
     ...providers.map((p) => ({
       key: `key-${p.id}`,
       label: p.label,
@@ -268,7 +199,7 @@ function ConnectPicker({ statuses, onClose, onClaude, onCloud, onTailscale }: { 
   ];
   const needle = q.trim().toLowerCase();
   const shown = needle ? items.filter((i) => `${i.label} ${i.hint}`.toLowerCase().includes(needle)) : items;
-  const groups = ["Accounts", "API keys"].map((g) => ({ g, list: shown.filter((i) => i.group === g) })).filter((x) => x.list.length);
+  const groups = ["Accounts", "CLI logins", "API keys"].map((g) => ({ g, list: shown.filter((i) => i.group === g) })).filter((x) => x.list.length);
   return (
     <Modal open onClose={onClose} width={620}>
       <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-2">

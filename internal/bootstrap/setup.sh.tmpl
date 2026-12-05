@@ -91,6 +91,10 @@ touch "$H/.ssh/authorized_keys"
 grep -qxF "$SKY_KEY" "$H/.ssh/authorized_keys" || echo "$SKY_KEY" >> "$H/.ssh/authorized_keys"
 chown "$SKY_USER:$SKY_USER" "$H/.ssh/authorized_keys" && chmod 600 "$H/.ssh/authorized_keys"
 as_user() { sudo -u "$SKY_USER" -H bash -lc "$1"; }
+# Sessions keep running with nobody connected. tmux 3.4+ starts each pane in a scope of the
+# user's systemd instance, and without lingering systemd stops that instance, and every pane
+# in it, once the last SSH connection ends: a laptop that crashed took every session down.
+command -v loginctl >/dev/null && loginctl enable-linger "$SKY_USER" 2>/dev/null || true
 
 # Many terminals and sync share one SSH connection; the default of 10 sessions is too few.
 if [ "$EXISTING" != 1 ] && [ -d /etc/ssh/sshd_config.d ] && [ ! -f /etc/ssh/sshd_config.d/60-skybuild.conf ]; then

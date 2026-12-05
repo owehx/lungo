@@ -20,7 +20,7 @@ import (
 )
 
 func syncCommands() []*cobra.Command {
-	return append([]*cobra.Command{syncCmd(), keysCmd(), pushCmd(), pullCmd(), cloneCmd(), linkCmd()}, projectCommands()...)
+	return append([]*cobra.Command{syncCmd(), keysCmd(), pushCmd(), pullCmd(), cloneCmd(), linkCmd(), wsCmd()}, projectCommands()...)
 }
 
 // ---------- sync ----------

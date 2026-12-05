@@ -11,6 +11,7 @@ import {
   LOCAL,
   PANE_FOOTER,
   activeSkin,
+  closeEnded,
   closeTab,
   dropTab,
   getState,
@@ -33,12 +34,14 @@ import { geometry, leaves } from "../lib/panes";
 import { Button, Spinner } from "./ui";
 import { cx, isMac } from "../lib/util";
 import { senders, terminals } from "../lib/terminals";
+import { Typeahead } from "../lib/typeahead";
 import { showMenu, type MenuRow } from "./ContextMenu";
 import { KNOWN_EXTENSIONS, filesOf, peekByName } from "../lib/peek";
 import { arrived, holdsOff, useMoving } from "../lib/move";
 import { MoveOverlay } from "./MoveButton";
 import { clientId, firstName, joinOf, linkPresence, presenceOf, presenceURL, usePresence, useShareOf } from "../lib/collab";
 import { PresenceLayer } from "./Presence";
+import { LocalScroll, type LocalScrollState } from "../lib/localscroll";
 
 function currentTheme(): ITheme {
   return activeSkin().term;
@@ -192,6 +195,23 @@ const LEAVE_SCROLLBACK = "\x1b[9001~";
 // keys typed into the session.
 const REPORT = /^(\x1b(\[[?>]?[0-9;]*[cRnt]|\][^\x07\x1b]*(\x07|\x1b\\)|P[^\x1b]*\x1b\\|\[[IO]))+$/;
 
+// What xterm sends for ⌘V when the clipboard holds an image and no text: an empty paste.
+const EMPTY_PASTE = "\x1b[200~\x1b[201~";
+const CTRL_V = "\x16";
+
+/**
+ * Whether a paste of an image goes to the pane as ⌃V: Claude Code on a machine. After an empty
+ * paste, Claude reads the clipboard only on a Mac or in WSL; on Linux it says "no image over
+ * SSH" without looking. ⌃V is its image-paste key everywhere, and on a machine it reads the
+ * image copied on this Mac (sent there by engine.ShareClipboard, handed out by the stand-in
+ * xclip). Other programs keep the empty paste: ⌃V means something else to a shell or vim.
+ */
+function imagePasteAsCtrlV(tab: Tab, sessions: Session[]): boolean {
+  if (tab.kind !== "session" || !tab.machine || tab.machine === LOCAL) return false;
+  const s = sessionFor(tab, sessions);
+  return !!s && (s.claude || s.agent === "claude");
+}
+
 /**
  * How a session pane takes input, from the session list: "m" the program wants the mouse
  * (Claude's fullscreen view, vim), "a" it uses the whole screen, "k" its tmux knows
@@ -292,6 +312,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const serializer = useRef<SerializeAddon | null>(null);
+  const ahead = useRef<Typeahead | null>(null); // typing drawn before a far machine echoes it
   const gl = useRef<WebglAddon | null>(null);
   const lost = useRef(0); // GPU renderers this pane lost, to give up after a few
   const dirty = useRef(false); // the screen changed since it was last kept
@@ -300,6 +321,9 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
   const opening = useRef(false);
   const everConnected = useRef(false);
   const [seen, setSeen] = useState(false); // the pane has shown its session at least once
+  // Scrolled back through a session on a machine, here on this Mac (see LocalScroll).
+  const local = useRef<LocalScroll | null>(null);
+  const [scrolled, setScrolled] = useState<LocalScrollState>("closed");
   const seenRef = useRef(false);
   seenRef.current = seen;
   // A connection that comes back within a moment needs no notice: the "Reconnecting" note
@@ -316,6 +340,9 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
   const input = tab.kind === "joined" ? (joinedInput ?? "") : ownInput;
   const inputRef = useRef(input);
   inputRef.current = input;
+  const imageAsCtrlV = useStore((s) => imagePasteAsCtrlV(tab, s.sessions.sessions));
+  const imageAsCtrlVRef = useRef(imageAsCtrlV);
+  imageAsCtrlVRef.current = imageAsCtrlV;
   // How far the wheel took the pane into tmux's scrollback (0: at the live screen). Anything
   // typed while it is back there leaves the scrollback first.
   const back = useRef(0);
@@ -369,6 +396,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
     const ser = new SerializeAddon();
     t.loadAddon(ser);
     serializer.current = ser;
+    ahead.current = new Typeahead(t);
 
     // Shift+Enter (and Option+Enter) send ESC CR, which Claude Code reads as a newline.
     // The Mac editing keys do what they do in any Mac terminal (see macEditKey). ⌘A selects
@@ -498,6 +526,15 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
 
     term.current = t;
     fit.current = f;
+    if (host.current?.parentElement) {
+      local.current = new LocalScroll(
+        host.current.parentElement,
+        t,
+        () => api.paneHistory(tabRef.current.machine ?? "", tabRef.current.session ?? "", 3000),
+        setScrolled,
+        (d) => typed(d),
+      );
+    }
     terminals.set(tab.key, t);
     senders.set(tab.key, typed);
     gpuAgain.set(tab.key, () => activeRef.current && setGPU(true));
@@ -591,6 +628,8 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       e.preventDefault();
       if (lines === 0) return false;
       travel -= lines * cell;
+      // Back through a session on a machine: scrolled here, with no round trip per step.
+      if (scrollsHere() && local.current?.scroll(lines)) return false;
       // A program without the mouse is scrolled by tmux, in its history (see `back`).
       if (!inputRef.current.includes("m")) back.current = Math.max(0, back.current - lines);
       const col = Math.min(t.cols, Math.max(1, Math.floor((e.clientX - box.left) / (box.width / t.cols)) + 1));
@@ -602,6 +641,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
     // Dragging a divider resizes every frame; refit once the size settles so the remote
     // side gets one resize, not a storm of them.
     const ro = new ResizeObserver(() => {
+      if (local.current?.isOpen) local.current.close(); // its rows no longer match
       window.clearTimeout(fitTimer.current);
       fitTimer.current = window.setTimeout(safeFit, 40);
     });
@@ -615,6 +655,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       window.clearTimeout(sizeTimer.current);
       ro.disconnect();
       obs.disconnect();
+      local.current?.dispose();
       host.current?.removeEventListener("copy", keepClipboard, true);
       host.current?.removeEventListener("webglcontextlost", gpuLost, true);
       gpuAgain.delete(tab.key);
@@ -622,10 +663,22 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       if (import.meta.env.DEV) delete devTerms()[tab.key];
       terminals.delete(tab.key);
       senders.delete(tab.key);
+      ahead.current?.dispose();
+      ahead.current = null;
       t.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Whether scrolling back happens here: a session on a machine, whose program leaves the
+   * wheel to tmux (no mouse of its own, not a full-screen program), not shared.
+   */
+  function scrollsHere(): boolean {
+    const cur = tabRef.current;
+    const flags = inputRef.current;
+    return cur.kind === "session" && !!cur.machine && cur.machine !== LOCAL && !!cur.session && !flags.includes("m") && !flags.includes("a") && !presenceOf(cur.key)?.crowded();
+  }
 
   function send(d: string) {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(enc.encode(d));
@@ -634,6 +687,11 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
   /** What the keyboard (or a paste) sends: out of tmux's scrollback first, if it's there. */
   function typed(d: string) {
     if (REPORT.test(d)) return send(d);
+    if (local.current?.isOpen) local.current.close();
+    if (d === EMPTY_PASTE && imageAsCtrlVRef.current) d = CTRL_V;
+    // On a machine (not this Mac), what is typed shows before the machine echoes it.
+    const cur = tabRef.current;
+    if ((cur.kind === "session" && !!cur.machine && cur.machine !== LOCAL) || cur.kind === "joined") ahead.current?.input(d);
     const presence = presenceOf(tabRef.current.key);
     // In a shared session someone else may have scrolled the session back (tmux scrolls it for
     // everyone): typing always leaves the scrollback first there.
@@ -684,6 +742,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
         onClick: async () => {
           const text = await api.clipboardText().catch(() => "");
           if (text) t.paste(text);
+          else if (imageAsCtrlVRef.current) typed(CTRL_V); // an image
           t.focus();
         },
       },
@@ -923,6 +982,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       const t = term.current;
       if (!t || !held.length) return;
       t.reset();
+      ahead.current?.clear();
       for (const h of held) t.write(h);
       held = [];
       setSeen(true);
@@ -955,7 +1015,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       // tmux says how it left: the session ended, or you detached. Then the pane has nothing
       // more to show. Anything else is a connection that broke: the session is still there.
       // "[gone]" is the machine saying the session was ended while the pane was away.
-      if (code === 0 && (attached ? /\[(exited|detached[^\]]*)\]/.test(text.slice(-300)) : /\[gone\]/.test(text))) closeTab(cur.key);
+      if (code === 0 && (attached ? /\[(exited|detached[^\]]*)\]/.test(text.slice(-300)) : /\[gone\]/.test(text))) closeEnded(cur.key);
       else dropTab(cur.key, attached ? undefined : lastLine(tail));
     };
 
@@ -980,6 +1040,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
         const t = term.current;
         if (!t) return;
         t.reset();
+        ahead.current?.clear();
         if (replayed.length) t.write(joinBytes(replayed));
         replayed = [];
         dirty.current = true;
@@ -1038,6 +1099,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
           held = [];
           window.clearTimeout(holdTimer);
           t.reset();
+          ahead.current?.clear();
           t.write(data.subarray(at));
           setSeen(true);
           paneAttached(key);
@@ -1046,7 +1108,7 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
         }
         // ssh's parting words when a connection breaks would land in the middle of the frozen screen.
         if (tmux && data.length < 160 && /^(Shared connection|Connection) to \S+ closed\.\s*$/.test(dec2.decode(data))) return;
-        t.write(data);
+        t.write(data, () => ahead.current?.check());
       };
       s.onclose = () => {
         drawReplay();
@@ -1249,6 +1311,14 @@ export const TerminalView = memo(function TerminalView({ tab, active, focused }:
       />
       {(share || joined) && <PresenceLayer tabKey={tab.key} />}
       {move && <MoveOverlay move={move} />}
+      {scrolled !== "closed" && (
+        <div className="z anim-fade pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+          <div className="flex items-center gap-2 rounded-full border border-line-strong bg-[color-mix(in_srgb,var(--raised)_94%,transparent)] py-1 pr-3 pl-3 text-[11.5px] text-muted shadow-pop backdrop-blur">
+            {scrolled === "loading" && <Spinner size={12} />}
+            {scrolled === "loading" ? "Getting the history…" : "Scrolled back · scroll down or Esc to go back"}
+          </div>
+        </div>
+      )}
       {waiting && !seen && !move && (
         <div className="z absolute inset-0 flex flex-col items-center justify-center gap-2 text-[12.5px] text-subtle">
           <div className="flex items-center gap-2">
